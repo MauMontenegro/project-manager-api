@@ -7,7 +7,7 @@ Documento de referencia para el desarrollo del frontend. Describe convenciones, 
 - **Documentación interactiva (OpenAPI):** `/docs` (Swagger) y `/openapi.json` (útil para generar clientes tipados)
 - **Health check:** `GET /health` → `{"status": "ok"}`
 - **Formato:** JSON (`Content-Type: application/json`)
-- **Autenticación:** `Authorization: Bearer <token>` en todo `/api/v1` (salvo `POST /auth/login`): la sesión que emite `POST /auth/login` (correo y contraseña) o un ID token de Firebase (Google o Microsoft). Con `AUTH_ENABLED=false` (desarrollo) no se pide token y cada petición actúa como un Administrador local; con `LOCAL_ID_USUARIO=<id>` ese Administrador local es esa persona del Equipo (para probar perfil, tareas propias y menciones). Ver §2.5.
+- **Autenticación:** `Authorization: Bearer <token>` en todo `/api/v1` (salvo `POST /auth/login`): la sesión que emite `POST /auth/login` (correo y contraseña). Con `AUTH_ENABLED=false` (desarrollo) no se pide token y cada petición actúa como un Administrador local; con `LOCAL_ID_USUARIO=<id>` ese Administrador local es esa persona del Equipo (para probar perfil, tareas propias y menciones). Ver §2.5.
 - **CORS:** permitido para `http://localhost:3000` y `http://localhost:5173` (configurable con `CORS_ORIGINS`).
 
 ---
@@ -80,7 +80,7 @@ El frontend debe distinguir ambos 422 comprobando si `detail` es `string` o `arr
 - `POST /usuarios/{id}/password` `{nueva?}` → `{password_temporal}` (sin `nueva`, la genera: 12 caracteres). Administrador: a cualquiera; Gerente: a su departamento salvo Administradores y Gerentes; nunca a uno mismo. Solo personas activas con correo. Registra en la bitácora.
 - Arranque (o si nadie puede entrar): `docker compose exec api python -m app.cli.password <correo>` imprime una temporal.
 
-**Firebase (opcional).** La API valida el ID token de Firebase (firma, emisor, audiencia `FIREBASE_PROJECT_ID`, vigencia) y busca al usuario **activo** cuyo `correo` coincide con el del token. Los correos de `BOOTSTRAP_ADMIN_EMAILS` entran como Administrador aunque aún no estén en el Equipo (sirve para dar de alta al primer Administrador). Con `AUTH_ENABLED=false`, la sesión actúa como la persona `LOCAL_ID_USUARIO` **con su rol** (cambiándolo se prueba cada perfil); sin ella, como un Administrador local.
+Con `AUTH_ENABLED=false`, la sesión actúa como la persona `LOCAL_ID_USUARIO` **con su rol** (cambiándolo se prueba cada perfil); sin ella, como un Administrador local.
 
 **Visibilidad (qué se puede consultar).** Además de lo que cada rol puede modificar, la lectura de proyectos se acota por rol (`app/services/visibilidad.py`):
 

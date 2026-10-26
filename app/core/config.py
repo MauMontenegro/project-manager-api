@@ -23,8 +23,8 @@ class Settings(BaseSettings):
     # Zona horaria de la empresa: define dónde empieza y termina cada día al medir bloqueos en días hábiles.
     ZONA_HORARIA: str = "America/Mexico_City"
 
-    # Autenticación: correo y contraseña (sesiones firmadas por esta API) y, opcionalmente, Firebase Auth
-    # (Google / Microsoft). Desactivada, toda petición actúa como un Administrador local: útil solo en desarrollo.
+    # Autenticación: correo y contraseña (sesiones firmadas por esta API). Desactivada, toda petición actúa como un
+    # Administrador local: útil solo en desarrollo.
     AUTH_ENABLED: bool = False
     # Clave para firmar las sesiones (HS256). Obligatoria con AUTH_ENABLED: genera una con
     # `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Cambiarla cierra todas las sesiones.
@@ -54,9 +54,6 @@ class Settings(BaseSettings):
     # la opción no aparece. Redirección autorizada: {API_URL_PUBLICA o http://localhost:8000}/api/v1/calendario/oauth/callback
     GOOGLE_OAUTH_CLIENT_ID: str = ""
     GOOGLE_OAUTH_CLIENT_SECRET: str = ""
-    FIREBASE_PROJECT_ID: str = "innovacion-futuro"
-    # Correos que entran como Administrador aunque aún no existan en el Equipo (arranque inicial).
-    BOOTSTRAP_ADMIN_EMAILS: list[str] = []
     # Solo con AUTH_ENABLED=false: id de la persona del Equipo con la que actúa la sesión local
     # con el rol de acceso de esa persona (cambiándolo se prueba cada perfil). Vacío: "Administrador local", sin persona.
     LOCAL_ID_USUARIO: int | None = None
