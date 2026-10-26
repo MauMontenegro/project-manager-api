@@ -40,6 +40,20 @@ class Settings(BaseSettings):
     ASISTENTE_IAM: bool = False
     # Preguntas por persona en una ventana de 10 minutos (freno ante abuso y costo).
     ASISTENTE_MAX_PREGUNTAS: int = 30
+    # Envíos de reportes a Google Chat. APP_URL: dirección de la app para el botón «Abrir en la app» de los mensajes.
+    APP_URL: str = ""
+    # Revisa cada minuto, dentro de la API, los envíos programados que tocan. En Cloud Run (escala a cero) se apaga
+    # y Cloud Scheduler llama a `POST /api/v1/envios/ejecutar` con la cabecera `X-Envios-Clave: ENVIOS_CLAVE`.
+    ENVIOS_PROGRAMADOR: bool = True
+    ENVIOS_CLAVE: str = ""
+    # Los informes PDF se comparten por un enlace propio de la API (Google Chat no acepta adjuntos por webhook).
+    # API_URL_PUBLICA: dirección pública de la API para esos enlaces; vacía, http://localhost:8000.
+    API_URL_PUBLICA: str = ""
+    INFORMES_DIAS: int = 30
+    # Google Calendar (tiempo en reuniones en Mi perfil): cliente OAuth «Aplicación web» del proyecto de GCP. Sin él,
+    # la opción no aparece. Redirección autorizada: {API_URL_PUBLICA o http://localhost:8000}/api/v1/calendario/oauth/callback
+    GOOGLE_OAUTH_CLIENT_ID: str = ""
+    GOOGLE_OAUTH_CLIENT_SECRET: str = ""
     FIREBASE_PROJECT_ID: str = "innovacion-futuro"
     # Correos que entran como Administrador aunque aún no existan en el Equipo (arranque inicial).
     BOOTSTRAP_ADMIN_EMAILS: list[str] = []

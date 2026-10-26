@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -10,11 +12,18 @@ from app.api.v1.router import api_router, public_router
 from app.core.config import settings
 from app.core.database import engine
 from app.core.exceptions import DomainError
+from app.services import envio_service
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    # Envíos programados a Google Chat; en Cloud Run se apaga y los dispara Cloud Scheduler.
+    tarea = asyncio.create_task(envio_service.programador()) if settings.ENVIOS_PROGRAMADOR else None
     yield
+    if tarea:
+        tarea.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await tarea
     await engine.dispose()
 
 

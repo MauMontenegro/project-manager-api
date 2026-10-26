@@ -132,6 +132,9 @@ class TareaRead(BaseModel):
     fecha_creacion: datetime
     fecha_finalizacion: datetime | None
     num_comentarios: int = 0
+    num_hitos: int = 0
+    """Hitos y entregables de la tarea."""
+    hitos_aprobados: int = 0
     dependencias: list[TareaRelacionada] = []
     """Tareas de las que depende."""
     dependientes: list[TareaRelacionada] = []

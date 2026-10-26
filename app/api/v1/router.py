@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends
 
 from app.api.v1.endpoints import (
-    asistente, auth, bloqueos, catalogos, colaboracion, configuracion, departamentos, equipo, equipos_trabajo, proyectos, recurrentes, tareas,
-    usuarios,
+    asistente, auth, bloqueos, calendario_google, catalogos, colaboracion, configuracion, departamentos, envios, equipo, equipos_trabajo, hitos, proyectos, recurrentes, reportes,
+    tareas, usuarios,
 )
 from app.core.security import get_actor
 
@@ -15,13 +15,20 @@ api_router.include_router(usuarios.router)
 api_router.include_router(equipo.router)
 api_router.include_router(equipos_trabajo.router)
 api_router.include_router(proyectos.router)
+api_router.include_router(hitos.router)
 api_router.include_router(bloqueos.router)
 api_router.include_router(tareas.router)
 api_router.include_router(recurrentes.router)
 api_router.include_router(configuracion.router)
 api_router.include_router(departamentos.router)
 api_router.include_router(colaboracion.router)
+api_router.include_router(reportes.router)
+api_router.include_router(envios.router)
+api_router.include_router(calendario_google.router)
 
 # Sin sesión: solo el inicio de sesión.
 public_router = APIRouter()
 public_router.include_router(auth.publico)
+public_router.include_router(envios.publico)
+public_router.include_router(reportes.publico)
+public_router.include_router(calendario_google.publico)

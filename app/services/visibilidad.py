@@ -3,7 +3,7 @@ Modificar sigue sus propias reglas (`Actor.gestiona_*`); esto solo acota la lect
 
 - Administrador: todos.
 - Gerente y Líder: los de su departamento (el Gerente, también los que aún no tienen departamento).
-- Cualquiera: los que lidera, en los que está asignado o tiene alguna tarea.
+- Cualquiera: los que lidera, de los que es Product Owner, en los que está asignado o tiene alguna tarea.
 
 Un proyecto conjunto se ve entero: si alguien ve una parte (el conjunto o uno de sus subproyectos), ve el conjunto y
 todos sus subproyectos, porque sus tareas se entrelazan (dependencias cruzadas y vista general).
@@ -31,6 +31,7 @@ def _participa(actor: Actor, p) -> ColumnElement[bool]:
         yo = actor.id_usuario
         condiciones += [
             p.lider_id == yo,
+            p.product_owner_id == yo,
             exists().where(AsignacionRecurso.id_proyecto == p.id_proyecto, AsignacionRecurso.id_usuario == yo),
             exists().where(Tarea.id_proyecto == p.id_proyecto, Tarea.id_usuario == yo),
         ]

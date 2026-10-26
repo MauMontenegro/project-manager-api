@@ -9,6 +9,7 @@ from app.models.enums import DepartamentoProyecto, EstadoProyecto, Semaforo
 from app.schemas.proyecto import (
     AsignacionCreate,
     AsignacionRead,
+    CostoProyecto,
     EtapaRead,
     EtapaUpdate,
     PortafolioPage,
@@ -18,7 +19,7 @@ from app.schemas.proyecto import (
     ProyectoUpdate,
     SubproyectoIn,
 )
-from app.services import proyecto_service, semaforo_service, visibilidad
+from app.services import costo_service, proyecto_service, semaforo_service, visibilidad
 
 router = APIRouter(prefix="/proyectos", tags=["Proyectos"])
 
@@ -123,3 +124,12 @@ async def asignar_recurso(id_proyecto: int, data: AsignacionCreate, db: DbSessio
 async def listar_asignaciones(id_proyecto: int, db: DbSession, actor: CurrentActor):
     await visibilidad.exigir_proyecto(db, actor, id_proyecto)
     return await proyecto_service.listar_asignaciones(db, id_proyecto)
+
+
+@router.get("/{id_proyecto}/costo", response_model=CostoProyecto)
+async def costo_proyecto(id_proyecto: int, db: DbSession, actor: CurrentActor):
+    """Costo calculado al momento: horas de las tareas por colaborador × su costo por hora, planeado y ejercido, por
+    colaborador y por etapa. Un conjunto suma sus subproyectos. Los montos, solo Gerente o Administrador."""
+    await visibilidad.exigir_proyecto(db, actor, id_proyecto)
+    proyecto = await proyecto_service.obtener_proyecto(db, id_proyecto)
+    return await costo_service.calcular(db, proyecto, ve_montos=actor.ve_costos)

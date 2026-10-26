@@ -665,3 +665,58 @@ Cada pregunta lleva al agente (`ASISTENTE_URL`, con la clave compartida `ASISTEN
 | `espera_dependencia` | Tarea que espera a que otras terminen | — |
 | `desfase` | Tarea con 5 o más días hábiles de atraso contra el plan | El atraso llega a 10 días hábiles |
 | `sobrecarga` | Persona con más de 100 % de carga esta semana; quien gestiona ve a su gente, los demás solo su propia carga | La carga pasa de 120 % |
+
+### 6.13 Reportes y dashboards (`/reportes`)
+
+Dashboards gerenciales armados por cada persona sobre un **catálogo de métricas**. Solo **Gerentes y Administrador** (los demás, `403`).
+
+- **Alcance**: el Administrador (y un Gerente de Dirección) ve toda la DTI y puede acotar con `departamento`; un Gerente ve **solo su departamento**, mande lo que mande en `departamento`.
+- **Fuentes**: `proyectos` (los conjuntos no cuentan; cuentan sus subproyectos), `tareas` (de proyecto y de operación; las de operación, en el departamento de la persona), `bloqueos` y `carga` (persona × semana, con las reglas de `GET /capacidad`). Cada una declara **dimensiones** (agrupar/filtrar) y **medidas** (`conteo`, `suma`, `promedio`, `razon` = 100·Σa/Σb, `distintos`). Solo las medidas `aditiva` (conteo y suma) se pueden apilar o repartir en una dona.
+- **Periodo** (`desde`/`hasta`): cada fuente lo aplica a su manera (`FuenteInfo.periodo`); `carga` sin periodo = esta semana y las 7 siguientes (máx. 26).
+- Las dimensiones sin valores fijos (persona, proyecto, líder…) se limitan a `limite` grupos; el resto se junta en «Otros» (recalculado, no sumado).
+
+| Método y ruta | Descripción |
+| :--- | :--- |
+| `GET /reportes/catalogo` | `{ alcance: { global, departamento, departamentos }, fuentes: [{ id, etiqueta, descripcion, periodo, dimensiones: [{ id, etiqueta, valores, temporal, admite_serie }], medidas: [{ id, etiqueta, unidad (n·h·%·d), descripcion, aditiva }] }] }` |
+| `POST /reportes/consulta` | `{ fuente, medidas: [1–6], agrupar_por?, serie?, filtros: { dimension: [valores] }, limite, departamento?, id_equipo_trabajo?, desde?, hasta? }` → `{ medidas, totales, grupos, series, filas: [{ grupo, serie, valores }], recortado, filas_origen }`. La serie solo acepta dimensiones con ≤8 valores fijos. |
+| `GET /reportes/dashboards` | `{ dashboards (propios), plantillas }`. La primera vez copia la plantilla general como «Mi dashboard» (predeterminado). |
+| `POST /reportes/dashboards` | `{ nombre, descripcion?, id_origen? (plantilla o propio a copiar), widgets?, filtros?, plantilla? (solo Administrador) }` |
+| `PATCH /reportes/dashboards/{id}` | Parcial; `widgets` reemplaza la lista (máx. 40, validada contra el catálogo); `predeterminado: true` desmarca los demás. Plantillas: solo Administrador. |
+| `POST /reportes/dashboards/{id}/restablecer` | Vuelve a los widgets y filtros de su plantilla. |
+| `DELETE /reportes/dashboards/{id}` | Debe quedar al menos una plantilla. Los dashboards de otra persona responden `404`. |
+
+**`Widget`**: `{ id, titulo, descripcion?, tipo: kpi|barras|columnas|apiladas (100%)|linea|dona|tabla, ancho: 2–12 (columnas de 12), alto?: 120–1200 px (null = según contenido), consulta: { fuente, medidas, agrupar_por, serie, filtros, limite } }`. **`FiltrosDashboard`**: `{ departamento?, id_equipo_trabajo?, periodo: todo|mes|trimestre|anio|30d|90d|personalizado, desde?, hasta? }` (la app convierte el periodo en fechas al consultar).
+
+### 6.14 Envíos a Google Chat (`/envios`)
+
+Se envía siempre el **dashboard completo como informe PDF** (mismo orden y ancho de los widgets que en la app; gráficas con la paleta de la app; tablas a todo lo ancho continúan en la página siguiente), con los filtros guardados del dashboard y **el alcance de quien envía** (en los programados, el de su dueño al momento del envío). Google Chat no acepta adjuntos por webhook: el PDF se publica en `GET /informes/{token}` (sin sesión; token aleatorio que vence a los `INFORMES_DIAS` días, por defecto 30; la base del enlace es `API_URL_PUBLICA`) y al espacio llega una tarjeta con los indicadores del dashboard y los botones «Descargar informe (PDF)» y «Abrir en la app» (si `APP_URL` está definida).
+
+| Método y ruta | Descripción |
+| :--- | :--- |
+| `GET /envios/canales` | `[{ id_canal, nombre, espacio, fecha_creacion }]`; la URL del webhook nunca se devuelve. Gerentes y Administrador. |
+| `POST /envios/canales` | `{ nombre, webhook_url }`. Solo `https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…` (`422` si no). Solo Administrador. |
+| `PATCH` / `DELETE /envios/canales/{id}` | Solo Administrador. Borrar un canal borra sus envíos programados. |
+| `POST /envios/canales/{id}/probar` | Publica un mensaje de prueba → `ResultadoEnvio`. |
+| `POST /envios/ahora` | `{ id_dashboard, id_canal }` → `{ enviado, widgets, error, fecha, enlace }`. Un error de Google Chat no es un error HTTP: viene en `error`. |
+| `GET /envios` | Programados propios (Administrador: todos), con `programa` en palabras, `proximo_envio`, `ultimo_envio` y `ultimo_error`. |
+| `POST /envios` | `{ nombre, id_dashboard, id_canal, frecuencia: Diaria\|Semanal\|Mensual, hora: "HH:MM" (zona de la empresa), dias_semana: [0=lun…6=dom] (Diaria/Semanal), dia_mes: 1–31 (Mensual; el último día si el mes es más corto), activo }` |
+| `PATCH` / `DELETE /envios/{id}` | Parcial; recalcula `proximo_envio`. |
+| `POST /envios/{id}/enviar` | Lo envía ya, sin mover su próxima fecha. |
+| `GET /reportes/dashboards/{id}/pdf` | Descarga el informe PDF del dashboard (con sesión y su alcance). |
+| `GET /informes/{token}` | **Sin sesión**: el informe compartido. `404` si no existe o venció. |
+| `POST /envios/ejecutar` | **Sin sesión**: para Cloud Scheduler, con la cabecera `X-Envios-Clave: ENVIOS_CLAVE`. Envía los que ya tocan → `{ revisados, enviados, fallidos }`. Sin `ENVIOS_CLAVE` configurada responde `404`. |
+
+**Programador**: con `ENVIOS_PROGRAMADOR=true` (por defecto) la API revisa cada minuto. Cada envío se «reclama» moviendo su `proximo_envio` antes de mandarlo, así varias instancias no lo duplican. En Cloud Run (escala a cero) conviene `ENVIOS_PROGRAMADOR=false` y un job de Cloud Scheduler cada 5 minutos a `POST /api/v1/envios/ejecutar`.
+
+### 6.15 Google Calendar: tiempo en reuniones (`/calendario`)
+
+Cada persona conecta **su** Google Calendar (OAuth, solo lectura de eventos: `calendar.events.readonly`) y ve en Mi perfil sus horas en reuniones por mes y por semana. Solo lo ve ella; no afecta la capacidad ni los reportes. Requiere `GOOGLE_OAUTH_CLIENT_ID` y `GOOGLE_OAUTH_CLIENT_SECRET` (cliente «Aplicación web» con la redirección `{API_URL_PUBLICA o http://localhost:8000}/api/v1/calendario/oauth/callback`); sin ellos `disponible = false`. El refresh token se guarda cifrado (clave derivada de `SECRET_KEY`).
+
+**Regla de reunión** (las «Estadísticas de tiempo» de Google no tienen API; se recalculan igual): evento con hora (no de todo el día), no cancelado, de tipo normal (no tiempo de concentración, fuera de la oficina ni ubicación de trabajo), con al menos otra persona invitada (las salas no cuentan) y no rechazado por ti. Las que se enciman cuentan una vez; las que cruzan de mes se recortan.
+
+| Método y ruta | Descripción |
+| :--- | :--- |
+| `GET /calendario/estado` | `{ disponible, conectado, correo_google, fecha_conexion }` |
+| `POST /calendario/conectar` | `{ url }` de Google para autorizar; al volver, la API redirige a `{APP_URL}/perfil?calendario=conectado\|cancelado\|sin_permiso\|error`. |
+| `GET /calendario/reuniones?mes=AAAA-MM` | `{ mes, horas, reuniones, semanas: [{ inicio (lunes), horas }], correo_google, calculado }`. Por defecto, el mes actual. `422` si no hay conexión o el permiso fue revocado (entonces se borra la conexión). |
+| `DELETE /calendario` | Revoca el permiso en Google y borra la conexión. |

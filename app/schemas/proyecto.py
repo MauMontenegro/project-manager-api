@@ -1,14 +1,22 @@
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from app.models.enums import DepartamentoProyecto, EstadoEtapa, EstadoProyecto, NivelImpacto, Semaforo
 from app.schemas.departamento import EtiquetaRead
 
 
+CAMPOS_PRODUCT_OWNER = ("product_owner_id", "product_owner_nombre", "product_owner_correo", "product_owner_id_area")
+
+
 class ProyectoBase(BaseModel):
     nombre_proyecto: str = Field(min_length=1, max_length=200)
+    # Product Owner: valida los resultados (funge como cliente). Una persona del sistema o una externa.
+    product_owner_id: int | None = Field(default=None, description="Persona del sistema; excluye los datos de externo")
+    product_owner_nombre: str | None = Field(default=None, max_length=150, description="Product Owner externo (sin cuenta)")
+    product_owner_correo: EmailStr | None = Field(default=None, max_length=150)
+    product_owner_id_area: int | None = Field(default=None, description="Área de la empresa que representa (externo)")
     objetivo: str = Field(min_length=1)
     # Opcionales al crear: suelen definirse ya iniciado el análisis ("" = sin definir).
     problema_oportunidad: str = ""
@@ -39,6 +47,16 @@ class EmpresaImpactadaRead(BaseModel):
     notas_impacto: str | None
 
 
+def _validar_product_owner(m: BaseModel) -> None:
+    if m.product_owner_nombre is not None and not m.product_owner_nombre.strip():
+        m.product_owner_nombre = None
+    externo = (m.product_owner_nombre, m.product_owner_correo, m.product_owner_id_area)
+    if m.product_owner_id is not None and any(v is not None for v in externo):
+        raise ValueError("El Product Owner es una persona del sistema o una externa, no ambas")
+    if m.product_owner_nombre is None and any(v is not None for v in externo):
+        raise ValueError("Indica el nombre del Product Owner externo")
+
+
 def _sin_empresas_repetidas(empresas: list[EmpresaImpactadaIn] | None) -> None:
     ids = [e.id_empresa for e in empresas or []]
     if len(ids) != len(set(ids)):
@@ -66,6 +84,7 @@ class ProyectoCreate(ProyectoBase):
     @model_validator(mode="after")
     def validar(self) -> "ProyectoCreate":
         _sin_empresas_repetidas(self.empresas_impactadas)
+        _validar_product_owner(self)
         if self.es_conjunto:
             if self.departamento is not None:
                 raise ValueError("Un proyecto conjunto no pertenece a un departamento: indica sus subproyectos")
@@ -96,6 +115,12 @@ class ProyectoUpdate(BaseModel):
         description="Con valor: lo fija a mano. `null`: vuelve al cálculo automático.",
     )
     lider_id: int | None = None
+    product_owner_id: int | None = Field(
+        default=None, description="Si se envía alguno de los cuatro campos del Product Owner, se reemplazan los cuatro."
+    )
+    product_owner_nombre: str | None = Field(default=None, max_length=150)
+    product_owner_correo: EmailStr | None = Field(default=None, max_length=150)
+    product_owner_id_area: int | None = None
     departamento: DepartamentoProyecto | None = Field(
         default=None, description="Solo proyectos normales: lo mueve a otro espacio (conserva sus etapas)."
     )
@@ -110,6 +135,7 @@ class ProyectoUpdate(BaseModel):
     @model_validator(mode="after")
     def validar_empresas_unicas(self) -> "ProyectoUpdate":
         _sin_empresas_repetidas(self.empresas_impactadas)
+        _validar_product_owner(self)
         return self
 
 
@@ -215,3 +241,40 @@ class AsignacionRead(BaseModel):
     perfil_requerido: str
     horas_en_tareas: Decimal = Decimal(0)
     """Horas estimadas de las tareas de la persona en esa etapa (todas, incluidas las finalizadas)."""
+
+
+class CostoColaborador(BaseModel):
+    id_usuario: int
+    nombre: str
+    tipo_recurso: str
+    asignado: bool = Field(description="Tiene una asignación en el proyecto (puede no tener tareas aún)")
+    num_tareas: int
+    horas_planeadas: Decimal
+    horas_ejercidas: Decimal
+    costo_hora: Decimal | None = Field(description="Solo Gerente o Administrador")
+    monto_planeado: Decimal | None
+    monto_ejercido: Decimal | None
+
+
+class CostoEtapa(BaseModel):
+    id_proyecto: int
+    id_etapa: int | None = Field(description="Nula: tareas generales de un conjunto")
+    nombre: str
+    horas_planeadas: Decimal
+    horas_ejercidas: Decimal
+    monto_planeado: Decimal | None
+
+
+class CostoProyecto(BaseModel):
+    """Costo calculado al momento a partir de las tareas y los recursos (ver costo_service). Planeado: todas las
+    tareas; ejercido: las finalizadas (horas reales o, si no se registraron, las estimadas). Los montos solo para
+    Gerente o Administrador."""
+
+    ve_montos: bool
+    horas_planeadas: Decimal
+    horas_ejercidas: Decimal
+    monto_planeado: Decimal | None
+    monto_ejercido: Decimal | None
+    personas_sin_tarifa: int = Field(description="Con horas pero sin costo por hora: su monto no se suma")
+    por_colaborador: list[CostoColaborador]
+    por_etapa: list[CostoEtapa]

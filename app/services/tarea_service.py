@@ -34,7 +34,7 @@ from app.schemas.tarea import (
 from app.schemas.departamento import EtiquetaRead
 from app.services import (
     auditoria_service, avance_service, bloqueo_service, calendario, colaboracion_service, configuracion_service,
-    conjunto_service, recurrente_service, visibilidad,
+    conjunto_service, hito_service, recurrente_service, visibilidad,
 )
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden gestionar sus tareas"
@@ -57,12 +57,12 @@ def _pendientes(t: Tarea) -> list[Tarea]:
     return [d for d in t.dependencias if d.estado != EstadoTarea.FINALIZADO.value]
 
 
-def _leer(t: Tarea, num_comentarios: int, config, ahora: datetime) -> TareaRead:
+def _leer(t: Tarea, num_comentarios: int, hitos: tuple[int, int], config, ahora: datetime) -> TareaRead:
     p, e, r = t.proyecto, t.etapa, t.recurrente
     abierto = next((b for b in reversed(t.bloqueos) if b.fecha_fin_bloqueo is None), None)
     dias_bloqueada, horas_bloqueada = bloqueo_service.tiempo_bloqueada(config, t.bloqueos, ahora)
     return TareaRead(
-        num_comentarios=num_comentarios,
+        num_comentarios=num_comentarios, num_hitos=hitos[0], hitos_aprobados=hitos[1],
         fecha_inicio_base=t.fecha_inicio_base, fecha_fin_base=t.fecha_fin_base,
         desfase_dias=bloqueo_service.desfase(config, t, ahora.date()) if p else None,
         num_reprogramaciones=sum(not x.es_linea_base for x in t.reprogramaciones),
@@ -106,9 +106,10 @@ def _consulta():
 
 
 async def _leer_todas(db: AsyncSession, tareas: list[Tarea]) -> list[TareaRead]:
-    conteo = await colaboracion_service.conteo_comentarios(db, [t.id_tarea for t in tareas])
+    ids = [t.id_tarea for t in tareas]
+    conteo, hitos = await colaboracion_service.conteo_comentarios(db, ids), await hito_service.conteo_por_tarea(db, ids)
     config, ahora = await configuracion_service.obtener(db), calendario.ahora()
-    return [_leer(t, conteo.get(t.id_tarea, 0), config, ahora) for t in tareas]
+    return [_leer(t, conteo.get(t.id_tarea, 0), hitos.get(t.id_tarea, (0, 0)), config, ahora) for t in tareas]
 
 
 async def _leer_una(db: AsyncSession, id_tarea: int) -> TareaRead:

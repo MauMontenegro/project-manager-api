@@ -112,6 +112,6 @@ class Usuario(Base):
     )
     ausencias: Mapped[list[Ausencia]] = relationship(back_populates="usuario", passive_deletes=True)
     solicitudes: Mapped[list[SolicitudDemanda]] = relationship(back_populates="usuario_solicitante")
-    proyectos_liderados: Mapped[list[Proyecto]] = relationship(back_populates="lider")
+    proyectos_liderados: Mapped[list[Proyecto]] = relationship(back_populates="lider", foreign_keys="Proyecto.lider_id")
     actualizaciones: Mapped[list[ActualizacionAvance]] = relationship(back_populates="usuario_registra")
     asignaciones: Mapped[list[AsignacionRecurso]] = relationship(back_populates="usuario")

@@ -1,3 +1,4 @@
+from app.models.calendario_google import ConexionCalendario
 from app.models.configuracion import ConfiguracionLaboral
 from app.models.demanda import SolicitudDemanda
 from app.models.departamento import Etiqueta, PlantillaEtapa
@@ -10,6 +11,7 @@ from app.models.operacion import (
 from app.models.organizacion import Area, Empresa, Puesto, Usuario
 from app.models.proyecto import BusinessCase, EvaluacionFinanciera, Proyecto
 from app.models.recurrente import TareaRecurrente
+from app.models.reporte import CanalChat, DashboardReporte, EnvioReporte, InformeReporte
 from app.models.seguimiento import ActualizacionAvance, CompromisoCliente, RealizacionValor
 from app.models.tablas_uniones import AsignacionRecurso, ProyectoDependencia, ProyectoEmpresaImpactada
 
@@ -21,15 +23,20 @@ __all__ = [
     "Bitacora",
     "BloqueoInterrupcion",
     "BusinessCase",
+    "CanalChat",
     "ComentarioTarea",
     "CompromisoCliente",
+    "ConexionCalendario",
     "ConfiguracionLaboral",
+    "DashboardReporte",
     "Empresa",
+    "EnvioReporte",
     "EquipoTrabajo",
     "EtapaProyecto",
     "Etiqueta",
     "EvaluacionFinanciera",
     "HitoEntregable",
+    "InformeReporte",
     "Mencion",
     "PlantillaEtapa",
     "Proyecto",

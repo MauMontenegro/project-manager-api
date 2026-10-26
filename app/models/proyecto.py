@@ -35,6 +35,11 @@ class Proyecto(Base):
         CheckConstraint("porcentaje_avance BETWEEN 0 AND 100", name="porcentaje_avance_valido"),
         CheckConstraint("horas_presupuestadas IS NULL OR horas_presupuestadas >= 0", name="horas_presupuestadas_no_negativas"),
         in_check("semaforo", Semaforo, "semaforo"),
+        CheckConstraint(
+            "product_owner_id IS NULL OR (product_owner_nombre IS NULL AND product_owner_correo IS NULL"
+            " AND product_owner_id_area IS NULL)",
+            name="product_owner_unico",
+        ),
     )
 
     id_proyecto: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -57,6 +62,16 @@ class Proyecto(Base):
     # Equipo de trabajo (workspace) al que pertenece; opcional. Un subproyecto toma siempre el de su conjunto.
     id_equipo_trabajo: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("equipo_trabajo.id_equipo_trabajo", ondelete="SET NULL", onupdate="CASCADE"), index=True
+    )
+    # Product Owner: valida que los resultados sean correctos (funge como cliente). Una persona del sistema o, si no
+    # tiene cuenta, una externa: nombre, correo y área de la empresa a la que representa.
+    product_owner_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("usuario.id_usuario", ondelete="SET NULL", onupdate="CASCADE"), index=True
+    )
+    product_owner_nombre: Mapped[str | None] = mapped_column(String(150))
+    product_owner_correo: Mapped[str | None] = mapped_column(String(150))
+    product_owner_id_area: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("area.id_area", ondelete="SET NULL", onupdate="CASCADE")
     )
     nombre_proyecto: Mapped[str] = mapped_column(String(200))
     problema_oportunidad: Mapped[str] = mapped_column(Text)
@@ -90,7 +105,7 @@ class Proyecto(Base):
         return self.fecha_comprometida or self.fecha_tentativa
 
     solicitud: Mapped[SolicitudDemanda | None] = relationship(back_populates="proyecto")
-    lider: Mapped[Usuario] = relationship(back_populates="proyectos_liderados")
+    lider: Mapped[Usuario] = relationship(back_populates="proyectos_liderados", foreign_keys=[lider_id])
     padre: Mapped[Proyecto | None] = relationship(back_populates="subproyectos", remote_side="Proyecto.id_proyecto")
     # Se borran explícitamente antes que el conjunto (proyecto_service.eliminar_proyecto); el FK es RESTRICT.
     subproyectos: Mapped[list[Proyecto]] = relationship(

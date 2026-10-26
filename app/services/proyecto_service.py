@@ -21,6 +21,7 @@ from app.services import (
     equipo_trabajo_service, semaforo_service, tarea_service,
 )
 from app.schemas.proyecto import (
+    CAMPOS_PRODUCT_OWNER,
     AsignacionCreate,
     AsignacionRead,
     EmpresaImpactadaIn,
@@ -42,9 +43,16 @@ async def _usuario_activo(db: AsyncSession, id_usuario: int, rol: str) -> Usuari
         raise NotFoundError(f"{rol} con id {id_usuario} no existe")
     if not usuario.activo:
         raise BusinessRuleError(f"{rol} con id {id_usuario} está inactivo")
-    if rol == "Líder" and usuario.tipo_recurso == TipoRecurso.ACTIVO.value:
-        raise BusinessRuleError(f"'{usuario.nombre}' es un activo y no puede liderar proyectos")
+    if rol in ("Líder", "Product Owner") and usuario.tipo_recurso == TipoRecurso.ACTIVO.value:
+        raise BusinessRuleError(f"'{usuario.nombre}' es un activo: no puede ser {rol} de un proyecto")
     return usuario
+
+
+async def _validar_product_owner(db: AsyncSession, id_usuario: int | None, id_area: int | None) -> None:
+    if id_usuario is not None:
+        await _usuario_activo(db, id_usuario, "Product Owner")
+    if id_area is not None and await db.get(Area, id_area) is None:
+        raise NotFoundError(f"Área con id {id_area} no existe")
 
 
 def _opciones_lectura() -> list:
@@ -142,7 +150,7 @@ def _datos_subproyecto(padre: Proyecto | ProyectoCreate, sub: SubproyectoIn) -> 
         "lider_id": sub.lider_id,
         **{c: getattr(padre, c) for c in (
             "id_equipo_trabajo", "problema_oportunidad", "objetivo", "alcance", "fuera_de_alcance",
-            "fecha_inicio", "fecha_tentativa", "fecha_comprometida",
+            "fecha_inicio", "fecha_tentativa", "fecha_comprometida", *CAMPOS_PRODUCT_OWNER,
         )},
     }
 
@@ -158,6 +166,7 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
     await _usuario_activo(db, data.lider_id, "Líder")
     for sub in data.subproyectos:
         await _usuario_activo(db, sub.lider_id, "Líder")
+    await _validar_product_owner(db, data.product_owner_id, data.product_owner_id_area)
 
     solicitud: SolicitudDemanda | None = None
     if data.id_solicitud is not None:
@@ -225,6 +234,10 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
 
     if "lider_id" in cambios:
         await _usuario_activo(db, cambios["lider_id"], "Líder")
+
+    if set(CAMPOS_PRODUCT_OWNER) & cambios.keys():  # se reemplazan los cuatro
+        cambios |= {c: getattr(data, c) for c in CAMPOS_PRODUCT_OWNER}
+        await _validar_product_owner(db, data.product_owner_id, data.product_owner_id_area)
 
     if "id_equipo_trabajo" in cambios and cambios["id_equipo_trabajo"] != proyecto.id_equipo_trabajo:
         if proyecto.id_proyecto_padre is not None:

@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import CausaRaiz, EstadoEtapa, EstadoHito, EstadoTarea, ResponsableOrigen, in_check
+from app.models.enums import CausaRaiz, EstadoEtapa, EstadoHito, EstadoTarea, ResponsableOrigen, TipoHito, in_check
 from app.models.proyecto import CASCADE_CHILD
 
 if TYPE_CHECKING:
@@ -62,23 +62,47 @@ class EtapaProyecto(Base):
 
 
 class HitoEntregable(Base):
+    """Hito (punto de control con fecha) o entregable (producto que valida el Product Owner). Es del proyecto, de una
+    etapa (`id_etapa`) o de una tarea (`id_tarea`; su etapa es la de la tarea). Se entrega con evidencia y el Product
+    Owner lo aprueba o rechaza (ver hito_service)."""
+
     __tablename__ = "hito_entregable"
-    __table_args__ = (in_check("estado_hito", EstadoHito, "estado_hito"),)
+    __table_args__ = (
+        in_check("estado_hito", EstadoHito, "estado_hito"),
+        in_check("tipo", TipoHito, "tipo"),
+        CheckConstraint("id_tarea IS NULL OR id_etapa IS NULL", name="un_solo_ambito"),
+        CheckConstraint("tipo <> 'Hito' OR fecha_comprometida IS NOT NULL", name="hito_con_fecha"),
+    )
 
     id_hito: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     id_proyecto: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
-    id_etapa: Mapped[int] = mapped_column(
+    id_etapa: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("etapa_proyecto.id_etapa", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
+    id_tarea: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("tarea.id_tarea", ondelete="CASCADE", onupdate="CASCADE"), index=True
+    )
+    tipo: Mapped[str] = mapped_column(String(20), default=TipoHito.ENTREGABLE.value, server_default=TipoHito.ENTREGABLE.value)
     nombre_entregable: Mapped[str] = mapped_column(String(200))
-    fecha_comprometida: Mapped[date] = mapped_column(Date)
+    descripcion: Mapped[str | None] = mapped_column(Text)
+    fecha_comprometida: Mapped[date | None] = mapped_column(Date)
     fecha_entrega_real: Mapped[date | None] = mapped_column(Date)
+    url_evidencia: Mapped[str | None] = mapped_column(String(500))
     estado_hito: Mapped[str] = mapped_column(String(50), default=EstadoHito.PENDIENTE.value)
+    # Última revisión (aprobación o rechazo) y quién la hizo.
+    comentario_revision: Mapped[str | None] = mapped_column(Text)
+    fecha_revision: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    id_revisado_por: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("usuario.id_usuario", ondelete="SET NULL", onupdate="CASCADE")
+    )
+    revisado_por_nombre: Mapped[str | None] = mapped_column(String(150))
+    fecha_creacion: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     proyecto: Mapped[Proyecto] = relationship(back_populates="hitos")
-    etapa: Mapped[EtapaProyecto] = relationship(back_populates="hitos")
+    etapa: Mapped[EtapaProyecto | None] = relationship(back_populates="hitos")
+    tarea: Mapped[Tarea | None] = relationship(back_populates="hitos")
 
 
 class BloqueoInterrupcion(Base):
@@ -215,6 +239,7 @@ class Tarea(Base):
     recurrente: Mapped[TareaRecurrente | None] = relationship(back_populates="tareas")
     usuario: Mapped[Usuario] = relationship()
     comentarios: Mapped[list[ComentarioTarea]] = relationship(back_populates="tarea", **CASCADE_CHILD)
+    hitos: Mapped[list[HitoEntregable]] = relationship(back_populates="tarea", **CASCADE_CHILD)
     bloqueos: Mapped[list[BloqueoInterrupcion]] = relationship(
         primaryjoin="Tarea.id_tarea == foreign(BloqueoInterrupcion.id_tarea)", viewonly=True,
         order_by="BloqueoInterrupcion.fecha_inicio_bloqueo",

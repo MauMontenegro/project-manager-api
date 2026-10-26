@@ -110,10 +110,19 @@ class Frecuencia(StrEnum):
 
 
 class EstadoHito(StrEnum):
+    """Pendiente → Entregado → Aprobado o Rechazado (vuelve a entregarse). El atraso se calcula por fecha."""
+
     PENDIENTE = "Pendiente"
     ENTREGADO = "Entregado"
     APROBADO = "Aprobado"
-    ATRASADO = "Atrasado"
+    RECHAZADO = "Rechazado"
+
+
+class TipoHito(StrEnum):
+    """Hito: punto de control con fecha. Entregable: producto concreto que valida el Product Owner."""
+
+    HITO = "Hito"
+    ENTREGABLE = "Entregable"
 
 
 class CausaRaiz(StrEnum):
