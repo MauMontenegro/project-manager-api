@@ -17,6 +17,7 @@ from app.models.proyecto import CASCADE_CHILD
 
 if TYPE_CHECKING:
     from app.models.organizacion import Usuario
+    from app.models.proveedor import Proveedor
     from app.models.recurrente import TareaRecurrente
     from app.models.proyecto import Proyecto
     from app.models.tablas_uniones import AsignacionRecurso
@@ -53,12 +54,6 @@ class EtapaProyecto(Base):
     bloqueos: Mapped[list[BloqueoInterrupcion]] = relationship(back_populates="etapa", **CASCADE_CHILD)
     asignaciones: Mapped[list[AsignacionRecurso]] = relationship(back_populates="etapa", **CASCADE_CHILD)
     tareas: Mapped[list[Tarea]] = relationship(back_populates="etapa", **CASCADE_CHILD)
-    retrabajos_origen: Mapped[list[RegistroRetrabajo]] = relationship(
-        back_populates="etapa_origen", foreign_keys="RegistroRetrabajo.etapa_origen_id"
-    )
-    retrabajos_destino: Mapped[list[RegistroRetrabajo]] = relationship(
-        back_populates="etapa_destino", foreign_keys="RegistroRetrabajo.etapa_destino_id"
-    )
 
 
 class HitoEntregable(Base):
@@ -124,7 +119,7 @@ class BloqueoInterrupcion(Base):
     id_proyecto: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
-    # Nula solo en tareas generales de un proyecto conjunto (no tiene etapas).
+    # Opcional solo en tareas generales de un proyecto conjunto (si la tiene, es una de las etapas del conjunto).
     id_etapa: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("etapa_proyecto.id_etapa", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
@@ -156,38 +151,10 @@ class BloqueoInterrupcion(Base):
     etapa: Mapped[EtapaProyecto | None] = relationship(back_populates="bloqueos")
 
 
-class RegistroRetrabajo(Base):
-    __tablename__ = "registro_retrabajo"
-    __table_args__ = (CheckConstraint("horas_adicionales >= 0", name="horas_adicionales_no_negativas"),)
-
-    id_retrabajo: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    id_proyecto: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), index=True
-    )
-    etapa_origen_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("etapa_proyecto.id_etapa", ondelete="RESTRICT", onupdate="CASCADE"), index=True
-    )
-    etapa_destino_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("etapa_proyecto.id_etapa", ondelete="RESTRICT", onupdate="CASCADE"), index=True
-    )
-    motivo_regreso: Mapped[str] = mapped_column(Text)
-    causa_raiz_requerimiento: Mapped[str] = mapped_column(Text)
-    horas_adicionales: Mapped[Decimal] = mapped_column(Numeric(8, 2))
-    impacto_dias_fecha: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-
-    proyecto: Mapped[Proyecto] = relationship(back_populates="retrabajos")
-    etapa_origen: Mapped[EtapaProyecto] = relationship(
-        back_populates="retrabajos_origen", foreign_keys=[etapa_origen_id]
-    )
-    etapa_destino: Mapped[EtapaProyecto] = relationship(
-        back_populates="retrabajos_destino", foreign_keys=[etapa_destino_id]
-    )
-
-
 class Tarea(Base):
     """Trabajo concreto asignado a una persona. Es de una etapa de proyecto (las `Finalizado` definen el
-    avance de su etapa y con él el del proyecto), propia de un proyecto conjunto (sin etapa: coordina a sus
-    subproyectos y no cuenta en su avance) o la tarea de un periodo de una tarea recurrente (operación del
+    avance de su etapa y con él el del proyecto), propia de un proyecto conjunto (coordina a sus subproyectos,
+    en una etapa del conjunto o sin etapa, y no cuenta en su avance) o la tarea de un periodo de una tarea recurrente (operación del
     día a día, ver recurrente_service)."""
 
     __tablename__ = "tarea"
@@ -202,10 +169,15 @@ class Tarea(Base):
             name="origen_valido",
         ),
         UniqueConstraint("id_recurrente", "periodo", name="uq_tarea_recurrente_periodo"),
+        # Las del proveedor son de proyecto y no llevan horas: su trabajo se paga por contrato, no consume capacidad.
+        CheckConstraint(
+            "id_proveedor IS NULL OR (id_proyecto IS NOT NULL AND horas_asignadas = 0 AND horas_reales IS NULL)",
+            name="proveedor_valido",
+        ),
     )
 
     id_tarea: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    # De proyecto: proyecto y etapa (sin etapa en un conjunto). Recurrente: la plantilla y el periodo (primer día del día/semana/mes).
+    # De proyecto: proyecto y etapa (opcional en un conjunto). Recurrente: la plantilla y el periodo (primer día del día/semana/mes).
     id_proyecto: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
@@ -218,6 +190,10 @@ class Tarea(Base):
     periodo: Mapped[date | None] = mapped_column(Date)
     id_usuario: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("usuario.id_usuario", ondelete="RESTRICT", onupdate="CASCADE"), index=True
+    )
+    # Tarea que realiza un proveedor del proyecto; `id_usuario` es entonces su supervisor interno (quien la actualiza).
+    id_proveedor: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("proveedor.id_proveedor", ondelete="RESTRICT", onupdate="CASCADE"), index=True
     )
     titulo: Mapped[str] = mapped_column(String(200))
     descripcion: Mapped[str | None] = mapped_column(Text)
@@ -238,6 +214,7 @@ class Tarea(Base):
     etapa: Mapped[EtapaProyecto | None] = relationship(back_populates="tareas")
     recurrente: Mapped[TareaRecurrente | None] = relationship(back_populates="tareas")
     usuario: Mapped[Usuario] = relationship()
+    proveedor: Mapped[Proveedor | None] = relationship()
     comentarios: Mapped[list[ComentarioTarea]] = relationship(back_populates="tarea", **CASCADE_CHILD)
     hitos: Mapped[list[HitoEntregable]] = relationship(back_populates="tarea", **CASCADE_CHILD)
     bloqueos: Mapped[list[BloqueoInterrupcion]] = relationship(

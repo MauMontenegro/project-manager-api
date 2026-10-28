@@ -9,7 +9,7 @@ from app.models.enums import Departamento, NivelSkill, RolSistema, TipoRecurso
 from app.models.equipo import Skill, UsuarioSkill
 from app.models.organizacion import Puesto, Usuario
 from app.schemas.usuario import PerfilUpdate, SkillAsignada, UsuarioCreate, UsuarioRead, UsuarioUpdate
-from app.services import auditoria_service
+from app.services import auditoria_service, proveedor_service
 
 ORDEN_NIVEL = {NivelSkill.BASICO: 1, NivelSkill.INTERMEDIO: 2, NivelSkill.EXPERTO: 3}
 CAMPOS_OBLIGATORIOS = {
@@ -18,7 +18,7 @@ CAMPOS_OBLIGATORIOS = {
 }
 CAMPOS_AUDITADOS = (
     "tipo_recurso", "nombre", "correo", "id_puesto", "departamento", "id_jefe", "rol", "capacidad_horas_semanales",
-    "porcentaje_proyectos", "costo_hora", "proveedor", "fecha_fin_contrato", "activo",
+    "porcentaje_proyectos", "costo_hora", "id_proveedor", "fecha_fin_contrato", "activo",
 )
 
 
@@ -93,10 +93,12 @@ async def _validar(db: AsyncSession, usuario: Usuario) -> None:
             raise BusinessRuleError("El puesto es obligatorio para personas")
     elif usuario.rol != RolSistema.USUARIO.value:
         raise BusinessRuleError("Un activo no puede tener rol de acceso distinto de Usuario")
-    if tipo == TipoRecurso.EXTERNO and not usuario.proveedor:
-        raise BusinessRuleError("Indica el proveedor del recurso externo")
-    if tipo != TipoRecurso.EXTERNO:
-        usuario.proveedor = None
+    if tipo == TipoRecurso.EXTERNO:
+        if usuario.id_proveedor is None:
+            raise BusinessRuleError("Indica el proveedor del recurso externo")
+        await proveedor_service.existe(db, usuario.id_proveedor)
+    else:
+        usuario.id_proveedor = None
         usuario.fecha_fin_contrato = None
 
     if usuario.id_puesto is not None and await db.get(Puesto, usuario.id_puesto) is None:

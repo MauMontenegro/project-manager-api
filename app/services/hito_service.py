@@ -18,6 +18,7 @@ from app.models.enums import EstadoHito, EstadoProyecto, TipoHito
 from app.models.operacion import EtapaProyecto, HitoEntregable, Tarea
 from app.models.proyecto import Proyecto
 from app.schemas.hito import HitoCreate, HitoEstadoIn, HitoRead, HitoUpdate
+from app.services import contrato_service
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden gestionar sus hitos"
 ABIERTOS = (EstadoHito.PENDIENTE.value, EstadoHito.RECHAZADO.value)
@@ -138,7 +139,9 @@ async def eliminar(db: AsyncSession, actor: Actor, id_proyecto: int, id_hito: in
     proyecto = await _proyecto(db, id_proyecto)
     exigir(actor.gestiona_proyecto(proyecto), MSG_GESTION)
     _abierto(proyecto)
-    await db.delete(await _obtener(db, id_proyecto, id_hito))
+    hito = await _obtener(db, id_proyecto, id_hito)
+    await contrato_service.exigir_hitos_sin_pagos(db, [hito.id_hito])
+    await db.delete(hito)
     await db.commit()
 
 
@@ -175,6 +178,7 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, id_hi
         hito.comentario_revision = hito.fecha_revision = hito.id_revisado_por = hito.revisado_por_nombre = None
 
     hito.estado_hito = nuevo.value
+    await contrato_service._recalcular_costo(db, proyecto)  # un entregable aprobado devenga su pago
     await db.commit()
     return _leer(await _obtener(db, id_proyecto, id_hito), date.today())
 

@@ -1,12 +1,14 @@
-"""Proyectos conjuntos: el padre no tiene etapas; su avance y su ciclo se consolidan de sus subproyectos.
-Puede tener tareas propias (de coordinación, sin etapa) que no cuentan en el avance.
+"""Proyectos conjuntos: su avance y su estatus se consolidan de sus subproyectos. Tiene etapas propias (de una
+plantilla «General») que su líder avanza a mano; al completarse todo, queda en la última. Puede tener tareas propias
+(de coordinación, en una de sus etapas o sin etapa) que no cuentan en el avance.
 
 - Avance: promedio ponderado por las horas presupuestadas de cada subproyecto (promedio simple si
   alguno no tiene presupuesto). Los cancelados no cuentan.
 - Fechas: el inicio más temprano y los fines más tardíos. Presupuesto: la suma (nulo si alguno no tiene).
-- Semáforo: el peor de los subproyectos no cancelados, con su motivo.
+- Semáforo de plazo: el peor de los subproyectos no cancelados, con su motivo. Fecha proyectada: la más tardía.
+- Semáforo de costo: el valor ganado de toda la familia (incluye los contratos y gastos del conjunto).
 - Estatus: `Completado` si todos cerraron y alguno se completó; `Cancelado` si todos se cancelaron;
-  `Sin Iniciar` si ninguno ha iniciado; `Bloqueado` si alguno lo está; si no, `Activo`.
+  `Sin Iniciar` si ninguno ha iniciado; si no, `Activo`. (Los bloqueos se registran como bloqueos, no como estatus.)
 """
 from datetime import date
 from decimal import Decimal
@@ -16,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.enums import EstadoProyecto, Semaforo
+from app.models.operacion import EtapaProyecto
 from app.models.proyecto import Proyecto
 
 GRAVEDAD = {Semaforo.VERDE.value: 0, Semaforo.AMARILLO.value: 1, Semaforo.ROJO.value: 2}
@@ -26,8 +29,6 @@ def _estado(estados: set[EstadoProyecto]) -> EstadoProyecto:
         return EstadoProyecto.COMPLETADO if EstadoProyecto.COMPLETADO in estados else EstadoProyecto.CANCELADO
     if estados <= {EstadoProyecto.SIN_INICIAR, EstadoProyecto.CANCELADO}:
         return EstadoProyecto.SIN_INICIAR
-    if EstadoProyecto.BLOQUEADO in estados:
-        return EstadoProyecto.BLOQUEADO
     return EstadoProyecto.ACTIVO
 
 
@@ -57,6 +58,7 @@ def aplicar(padre: Proyecto, hijos: list[Proyecto]) -> None:
         max((h.fecha_real_cierre for h in hijos if h.fecha_real_cierre), default=None)
         if estado in ESTADOS_FINALES else None
     )
+    padre.fecha_proyectada = max((h.fecha_proyectada for h in vigentes if h.fecha_proyectada), default=None)
     horas = [h.horas_presupuestadas for h in vigentes]
     padre.horas_presupuestadas = sum(horas) if horas and None not in horas else None
     if vigentes:
@@ -71,6 +73,28 @@ async def consolidar(db: AsyncSession, padre: Proyecto) -> None:
     await db.flush()
     hijos = list(await db.scalars(select(Proyecto).where(Proyecto.id_proyecto_padre == padre.id_proyecto)))
     aplicar(padre, hijos)
+    await _sincronizar_etapas(db, padre)
+    if hijos and padre.estado_proyecto != EstadoProyecto.CANCELADO.value:
+        from app.services import calendario, configuracion_service, semaforo_service  # evita el ciclo de importación
+
+        await db.flush()
+        await semaforo_service.evaluar_costo(db, padre, calendario.hoy(), await configuracion_service.obtener(db))
+
+
+async def _sincronizar_etapas(db: AsyncSession, padre: Proyecto) -> None:
+    """Las etapas del conjunto reflejan su estatus consolidado; completado, queda en la última."""
+    from app.services.avance_service import sincronizar_etapas  # evita el ciclo de importación
+
+    etapas = list(await db.scalars(
+        select(EtapaProyecto).where(EtapaProyecto.id_proyecto == padre.id_proyecto).order_by(EtapaProyecto.orden_secuencia)
+    ))
+    if not etapas:
+        return
+    if padre.estado_proyecto == EstadoProyecto.COMPLETADO.value:
+        padre.etapa_actual = etapas[-1].nombre_etapa
+    actual = next((e for e in etapas if e.nombre_etapa == padre.etapa_actual), etapas[0])
+    padre.etapa_actual = actual.nombre_etapa
+    sincronizar_etapas(etapas, actual.orden_secuencia, EstadoProyecto(padre.estado_proyecto))
 
 
 async def consolidar_padre_de(db: AsyncSession, proyecto: Proyecto) -> None:

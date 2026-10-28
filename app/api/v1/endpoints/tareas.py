@@ -29,7 +29,7 @@ async def listar_tareas_proyecto(
 @router.post("/proyectos/{id_proyecto}/tareas", response_model=TareaRead, status_code=status.HTTP_201_CREATED)
 async def crear_tarea(id_proyecto: int, data: TareaCreate, db: DbSession, actor: CurrentActor):
     """Crea una tarea para una persona del proyecto. Solo el líder, el Gerente de su departamento o el Administrador.
-    En un conjunto es una tarea propia, sin etapa, que no cuenta en el avance."""
+    En un conjunto es una tarea propia (etapa opcional, del conjunto) que no cuenta en el avance."""
     return await tarea_service.crear_tarea(db, actor, id_proyecto, data)
 
 

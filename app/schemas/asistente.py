@@ -19,7 +19,10 @@ class ChatIn(BaseModel):
 class Senal(BaseModel):
     """Un hecho que pide atención, calculado con reglas (no por el modelo): el asistente lo explica y prioriza."""
 
-    tipo: Literal["tarea_vencida", "bloqueo_abierto", "proyecto_en_riesgo", "sobrecarga", "desfase", "espera_dependencia"]
+    tipo: Literal[
+        "tarea_vencida", "bloqueo_abierto", "proyecto_en_riesgo", "sobrecarga", "desfase", "espera_dependencia",
+        "costo_en_riesgo", "fin_proyectado_tarde", "riesgo_alto", "decision_pendiente", "estatus_faltante", "horas_sin_registrar",
+    ]
     severidad: Literal["alta", "media"]
     titulo: str
     detalle: str

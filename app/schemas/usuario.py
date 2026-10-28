@@ -48,7 +48,7 @@ class UsuarioCreate(BaseModel):
     capacidad_horas_semanales: Capacidad
     porcentaje_proyectos: Porcentaje = Decimal(100)
     costo_hora: CostoHora | None = None
-    proveedor: str | None = Field(default=None, max_length=150)
+    id_proveedor: int | None = Field(default=None, description="Obligatorio en externos: proveedor del catálogo")
     fecha_fin_contrato: date | None = None
     activo: bool = True
 
@@ -67,7 +67,7 @@ class UsuarioUpdate(BaseModel):
     capacidad_horas_semanales: Capacidad | None = None
     porcentaje_proyectos: Porcentaje | None = None
     costo_hora: CostoHora | None = None
-    proveedor: str | None = Field(default=None, max_length=150)
+    id_proveedor: int | None = Field(default=None, description="Obligatorio en externos: proveedor del catálogo")
     fecha_fin_contrato: date | None = None
     activo: bool | None = None
 
@@ -96,7 +96,8 @@ class UsuarioRead(BaseModel):
     porcentaje_proyectos: Decimal
     # Solo visible para Administrador y Gerentes.
     costo_hora: Decimal | None
-    proveedor: str | None
+    id_proveedor: int | None
+    nombre_proveedor: str | None
     fecha_fin_contrato: date | None
     activo: bool
     # Ya puede entrar con contraseña (la contraseña en sí nunca sale de la API).

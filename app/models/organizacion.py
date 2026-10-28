@@ -13,8 +13,8 @@ from app.models.enums import Departamento, RolSistema, TipoRecurso, in_check
 if TYPE_CHECKING:
     from app.models.demanda import SolicitudDemanda
     from app.models.equipo import Ausencia, UsuarioSkill
+    from app.models.proveedor import Proveedor
     from app.models.proyecto import Proyecto
-    from app.models.seguimiento import ActualizacionAvance, CompromisoCliente
     from app.models.tablas_uniones import AsignacionRecurso, ProyectoEmpresaImpactada
 
 
@@ -45,7 +45,6 @@ class Area(Base):
 
     empresa: Mapped[Empresa] = relationship(back_populates="areas")
     solicitudes: Mapped[list[SolicitudDemanda]] = relationship(back_populates="area")
-    compromisos_cliente: Mapped[list[CompromisoCliente]] = relationship(back_populates="area_cliente")
 
 
 class Puesto(Base):
@@ -94,7 +93,10 @@ class Usuario(Base):
     # Parte de la capacidad disponible para proyectos; el resto es operación/soporte.
     porcentaje_proyectos: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal(100), server_default="100")
     costo_hora: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
-    proveedor: Mapped[str | None] = mapped_column(String(150))
+    # Recurso externo: el proveedor al que pertenece.
+    id_proveedor: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("proveedor.id_proveedor", ondelete="RESTRICT", onupdate="CASCADE"), index=True
+    )
     fecha_fin_contrato: Mapped[date | None] = mapped_column(Date)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     # Inicio de sesión con contraseña (hash scrypt; nunca se expone). Temporal: se exige cambiarla al entrar.
@@ -106,12 +108,16 @@ class Usuario(Base):
     def tiene_password(self) -> bool:
         return self.password_hash is not None
 
+    @property
+    def nombre_proveedor(self) -> str | None:
+        return self.proveedor.nombre if self.proveedor else None
+
     puesto: Mapped[Puesto | None] = relationship(back_populates="usuarios")
+    proveedor: Mapped[Proveedor | None] = relationship(lazy="selectin")
     skills: Mapped[list[UsuarioSkill]] = relationship(
         back_populates="usuario", lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
     )
     ausencias: Mapped[list[Ausencia]] = relationship(back_populates="usuario", passive_deletes=True)
     solicitudes: Mapped[list[SolicitudDemanda]] = relationship(back_populates="usuario_solicitante")
     proyectos_liderados: Mapped[list[Proyecto]] = relationship(back_populates="lider", foreign_keys="Proyecto.lider_id")
-    actualizaciones: Mapped[list[ActualizacionAvance]] = relationship(back_populates="usuario_registra")
     asignaciones: Mapped[list[AsignacionRecurso]] = relationship(back_populates="usuario")

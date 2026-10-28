@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, func
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Integer, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -16,7 +17,11 @@ if TYPE_CHECKING:
 
 class SolicitudDemanda(Base):
     __tablename__ = "solicitud_demanda"
-    __table_args__ = (in_check("estado_demanda", EstadoDemanda, "estado_demanda"),)
+    __table_args__ = (
+        in_check("estado_demanda", EstadoDemanda, "estado_demanda"),
+        *(CheckConstraint(f"{c} IS NULL OR {c} BETWEEN 1 AND 5", name=f"{c}_valido")
+          for c in ("valor_negocio", "urgencia", "riesgo_no_hacer", "alineacion_estrategica")),
+    )
 
     id_solicitud: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     id_usuario_solicitante: Mapped[int] = mapped_column(
@@ -28,7 +33,19 @@ class SolicitudDemanda(Base):
     id_area: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("area.id_area", ondelete="RESTRICT", onupdate="CASCADE"), index=True
     )
+    titulo: Mapped[str] = mapped_column(String(200))
     descripcion_necesidad: Mapped[str] = mapped_column(Text)
+    # Departamento de la DTI que la atendería y esfuerzo estimado: alimentan la vista de demanda vs. capacidad.
+    departamento: Mapped[str | None] = mapped_column(String(50), index=True)
+    horas_estimadas: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    fecha_deseada: Mapped[date | None] = mapped_column(Date)
+    beneficio_anual_estimado: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    # Criterios de priorización (1 a 5); el puntaje ponderado se calcula (ver demanda_service).
+    valor_negocio: Mapped[int | None] = mapped_column(Integer)
+    urgencia: Mapped[int | None] = mapped_column(Integer)
+    riesgo_no_hacer: Mapped[int | None] = mapped_column(Integer)
+    alineacion_estrategica: Mapped[int | None] = mapped_column(Integer)
+    notas_analisis: Mapped[str | None] = mapped_column(Text)
     fecha_solicitud: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     estado_demanda: Mapped[str] = mapped_column(String(50), default=EstadoDemanda.SOLICITADO.value, index=True)
 

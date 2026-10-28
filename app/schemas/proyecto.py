@@ -58,14 +58,16 @@ def _validar_product_owner(m: BaseModel) -> None:
 
 
 def _sin_empresas_repetidas(empresas: list[EmpresaImpactadaIn] | None) -> None:
-    ids = [e.id_empresa for e in empresas or []]
-    if len(ids) != len(set(ids)):
-        raise ValueError("empresas_impactadas contiene empresas repetidas")
+    """Una empresa puede venir varias veces, con áreas distintas."""
+    pares = [(e.id_empresa, e.id_area) for e in empresas or []]
+    if len(pares) != len(set(pares)):
+        raise ValueError("empresas_impactadas repite la misma área de una empresa")
 
 
 class SubproyectoIn(BaseModel):
     departamento: DepartamentoProyecto
     lider_id: int
+    id_plantilla: int | None = Field(default=None, description="Plantilla de fases del departamento; por omisión, la base")
 
 
 class ProyectoCreate(ProyectoBase):
@@ -76,6 +78,11 @@ class ProyectoCreate(ProyectoBase):
     departamento: DepartamentoProyecto | None = Field(default=None, description="Obligatorio salvo en un conjunto")
     es_conjunto: bool = False
     subproyectos: list[SubproyectoIn] = Field(default_factory=list, description="Solo en un conjunto; mínimo dos")
+    id_plantilla: int | None = Field(
+        default=None,
+        description="Plantilla de fases: la de su departamento en un proyecto normal, o una «General» en un conjunto (cada"
+                    " subproyecto elige la suya). Por omisión, la base.",
+    )
     etiquetas: list[int] = Field(default_factory=list, description="Ids de etiquetas de sus departamentos")
     id_equipo_trabajo: int | None = Field(default=None, description="Equipo de trabajo (opcional); los subproyectos lo heredan")
     id_solicitud: int | None = None
@@ -140,7 +147,8 @@ class ProyectoUpdate(BaseModel):
 
 
 class ProyectoCambioEstado(BaseModel):
-    """Mueve el proyecto en su ciclo de vida. El avance no se envía: lo calculan las tareas."""
+    """Mueve el proyecto en su ciclo de vida. El avance no se envía: lo calculan las tareas. En un conjunto solo se
+    mueve la etapa (su estatus se consolida de los subproyectos)."""
 
     etapa_actual: str | None = Field(default=None, description="Nombre de una de las etapas del proyecto")
     estado_proyecto: EstadoProyecto | None = None
@@ -165,6 +173,7 @@ class SubproyectoRead(ProyectoBase):
     es_conjunto: bool
     id_proyecto_padre: int | None
     id_equipo_trabajo: int | None
+    id_plantilla_proyecto: int | None = None
     etapa_actual: str | None
     estado_proyecto: EstadoProyecto
     porcentaje_avance: Decimal
@@ -172,6 +181,16 @@ class SubproyectoRead(ProyectoBase):
     horas_presupuestadas_manual: bool
     semaforo: Semaforo
     semaforo_motivo: str | None
+    semaforo_costo: Semaforo | None = None
+    semaforo_costo_motivo: str | None = None
+    fecha_proyectada: date | None = None
+    fecha_plan_inicial: date | None = Field(
+        default=None, description="Fin de la última tarea en la primera versión del plan (línea base v1); sin ella, del plan actual"
+    )
+    plan_fijado: bool = Field(default=False, description="Falso: aún no hay línea base y el plan inicial es provisional")
+    fecha_fin_esperada: date | None = Field(default=None, description="Cierre real, o fin proyectado (no antes de hoy)")
+    desfase_dias: int | None = Field(default=None, description="Días hábiles del fin actual contra el plan inicial (+ tarde, − ventaja)")
+    desfase_aprobado_dias: int = Field(default=0, description="Días ya aceptados con cambios aprobados")
     etiquetas: list[EtiquetaRead] = Field(default_factory=list)
 
 
@@ -189,6 +208,8 @@ class ProyectoRef(BaseModel):
 
 class ProyectoDetalle(ProyectoRead):
     padre: ProyectoRef | None = Field(default=None, description="Conjunto al que pertenece (subproyectos)")
+    fecha_aceptacion_cierre: date | None = None
+    aceptado_por_nombre: str | None = None
     empresas_impactadas: list[EmpresaImpactadaRead] = Field(default_factory=list)
     horas_en_tareas: Decimal = Field(description="Suma de horas asignadas en sus tareas (para el presupuesto)")
 
@@ -258,17 +279,26 @@ class CostoColaborador(BaseModel):
 
 class CostoEtapa(BaseModel):
     id_proyecto: int
-    id_etapa: int | None = Field(description="Nula: tareas generales de un conjunto")
+    id_etapa: int | None = Field(description="Nula: tareas generales de un conjunto sin etapa")
     nombre: str
     horas_planeadas: Decimal
     horas_ejercidas: Decimal
     monto_planeado: Decimal | None
 
 
+class CostoContrato(BaseModel):
+    """Contrato de un proveedor del proyecto (monto fijo): planeado es el contrato; ejercido, lo ya pagado."""
+
+    nombre_proveedor: str
+    monto_total: Decimal | None
+    monto_pagado: Decimal | None
+
+
 class CostoProyecto(BaseModel):
-    """Costo calculado al momento a partir de las tareas y los recursos (ver costo_service). Planeado: todas las
-    tareas; ejercido: las finalizadas (horas reales o, si no se registraron, las estimadas). Los montos solo para
-    Gerente o Administrador."""
+    """Costo calculado al momento a partir de las tareas, los recursos y los contratos de proveedores (ver
+    costo_service). Horas internas: planeado son todas las tareas; ejercido, las horas registradas. Contratos: planeado
+    es su monto; ejercido, lo pagado. Gastos: planeado, todos; ejercido, los pagados. Los montos solo para Gerente o
+    Administrador."""
 
     ve_montos: bool
     horas_planeadas: Decimal
@@ -278,3 +308,10 @@ class CostoProyecto(BaseModel):
     personas_sin_tarifa: int = Field(description="Con horas pero sin costo por hora: su monto no se suma")
     por_colaborador: list[CostoColaborador]
     por_etapa: list[CostoEtapa]
+    contratos: list[CostoContrato] = Field(description="Proveedores con contrato en el proyecto (los de un conjunto, en el conjunto)")
+    monto_contratos: Decimal | None
+    monto_contratos_pagado: Decimal | None
+    monto_gastos: Decimal | None = Field(default=None, description="Licencias, infraestructura y otros gastos")
+    monto_gastos_pagado: Decimal | None = None
+    monto_total_planeado: Decimal | None = Field(description="Horas internas + contratos + gastos")
+    monto_total_ejercido: Decimal | None = Field(description="Horas registradas + pagos a proveedores + gastos pagados")

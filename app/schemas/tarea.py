@@ -15,11 +15,16 @@ def _fechas_coherentes(inicio: date | None, fin: date | None) -> None:
 class TareaCreate(BaseModel):
     titulo: str = Field(min_length=1, max_length=200)
     descripcion: str | None = None
-    id_etapa: int | None = Field(default=None, description="Obligatoria, salvo en un proyecto conjunto (no tiene etapas)")
+    id_etapa: int | None = Field(default=None, description="Obligatoria, salvo en un proyecto conjunto (opcional, de sus etapas)")
     id_usuario: int = Field(
         description="Persona con una asignación en el proyecto (en un conjunto, en alguno de sus subproyectos), responsable de la tarea"
+        " (si la realiza un proveedor, su supervisor interno)"
     )
-    horas_asignadas: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
+    id_proveedor: int | None = Field(
+        default=None,
+        description="Proveedor con contrato en el proyecto que realiza la tarea. No lleva horas: se paga por contrato",
+    )
+    horas_asignadas: Decimal = Field(ge=0, max_digits=8, decimal_places=2, description="En tareas de un proveedor, siempre 0")
     fecha_inicio: date = Field(description="Obligatoria: con las fechas se reparte la carga semanal de la persona")
     fecha_fin: date
     estado: EstadoTarea = EstadoTarea.PENDIENTE
@@ -41,6 +46,7 @@ class TareaUpdate(BaseModel):
     descripcion: str | None = None
     id_etapa: int | None = None
     id_usuario: int | None = None
+    id_proveedor: int | None = Field(default=None, description="null: la realiza la DTI")
     horas_asignadas: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=2)
     fecha_inicio: date | None = None
     fecha_fin: date | None = None
@@ -100,7 +106,7 @@ class ReprogramacionRead(BaseModel):
 
 
 class TareaRead(BaseModel):
-    """Tarea de proyecto (campos de proyecto y etapa; sin etapa si es propia de un conjunto) o de un periodo de una tarea recurrente
+    """Tarea de proyecto (campos de proyecto y etapa; etapa opcional si es propia de un conjunto) o de un periodo de una tarea recurrente
     (`id_recurrente`, `frecuencia`, `periodo`, `etiquetas`); los campos del otro origen van en null."""
 
     id_tarea: int
@@ -122,6 +128,9 @@ class TareaRead(BaseModel):
     etiquetas: list[EtiquetaRead] = []
     id_usuario: int
     nombre_usuario: str
+    id_proveedor: int | None = None
+    """Proveedor que la realiza; `id_usuario` es entonces su supervisor interno."""
+    nombre_proveedor: str | None = None
     titulo: str
     descripcion: str | None
     horas_asignadas: Decimal

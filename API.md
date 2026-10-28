@@ -113,7 +113,7 @@ Los valores se envían y reciben **tal cual** se muestran aquí.
 | `RolSistema` | `Administrador`, `Gerente`, `Líder`, `Usuario` |
 | `NivelSkill` | `Básico`, `Intermedio`, `Experto` |
 | `TipoAusencia` | `Vacaciones`, `Permiso`, `Incapacidad`, `Capacitación`, `Otro` |
-| `EstadoProyecto` | `Sin Iniciar`, `Activo`, `En Revisión`, `Pausado`, `Bloqueado`, `Cancelado`, `Completado` |
+| `EstadoProyecto` | `Sin Iniciar`, `Activo`, `En Revisión`, `Pausado`, `Cancelado`, `Completado` (un bloqueo se registra como bloqueo, no como estatus) |
 | `Semaforo` | `Verde`, `Amarillo`, `Rojo` |
 | `NivelImpacto` | `Alto`, `Medio`, `Bajo` |
 | `NombreEtapa` | `Análisis y Viabilidad`, `Diseño y Planificación`, `Construcción y Ejecución`, `Pruebas y Validación`, `Despliegue y Cierre` |
@@ -121,6 +121,7 @@ Los valores se envían y reciben **tal cual** se muestran aquí.
 | `EstadoTarea` | `Pendiente`, `En progreso`, `En revisión`, `Finalizado` |
 | `CausaRaiz` (bloqueos) | `Cambio de Prioridad`, `Dependencia Externa`, `Falta de Información`, `Recurso Reasignado`, `Incidente Operativo`, `Cambio de Alcance`, `Retrabajo`, `Espera del Cliente`, `Decisión Pendiente`, `Dependencia Interna` (solo la registra el sistema) |
 | `ResponsableOrigen` | `DTI`, `Cliente`, `Tercero` |
+| `EstadoPago` (calculado) | `Programado`, `Liberado`, `Pagado` |
 
 Enums del modelo de datos que **aún no tienen endpoints** (para futuras pantallas): `EstadoDemanda` (`Solicitado`, `Analizado`, `Priorizado`, `Esperando Capacidad`, `Planeado`, `En Ejecución`, `Rechazado`), `EstadoHito` (`Pendiente`, `Entregado`, `Aprobado`, `Atrasado`), `EstadoCompromiso` (`Pendiente`, `Cumplido`, `Vencido`, `Cancelado`), `TipoDependencia` (`Bloqueante`, `Secuencial`, `Informativa`).
 
@@ -152,8 +153,8 @@ Orden de creación obligatorio (por FKs): **Empresa → Área → Usuario → Pr
    | :-: | :--- | :--- | :--- | :--- |
    | 1 | `Análisis y Viabilidad` | 0 – 20 % | `Sin Iniciar`, `Activo`, `En Revisión`, `Cancelado` | Se define el "Qué" (levantamientos, requerimientos, viabilidad) |
    | 2 | `Diseño y Planificación` | 20 – 40 % | `Activo`, `En Revisión`, `Pausado`, `Cancelado` | Se define el "Cómo" (arquitectura, cronogramas, flujos To-Be) |
-   | 3 | `Construcción y Ejecución` | 40 – 60 % | `Activo`, `Bloqueado`, `Pausado`, `Cancelado` | Se construye (programar, instalar hardware, redactar manuales) |
-   | 4 | `Pruebas y Validación` | 60 – 80 % | `Activo`, `En Revisión`, `Bloqueado`, `Cancelado` | Se valida (QA, UAT, pruebas de estrés, simulaciones) |
+   | 3 | `Construcción y Ejecución` | 40 – 60 % | `Activo`, `Pausado`, `Cancelado` | Se construye (programar, instalar hardware, redactar manuales) |
+   | 4 | `Pruebas y Validación` | 60 – 80 % | `Activo`, `En Revisión`, `Cancelado` | Se valida (QA, UAT, pruebas de estrés, simulaciones) |
    | 5 | `Despliegue y Cierre` | 80 – 100 % | `Activo`, `Completado` | Se lanza y finaliza (Go-Live, encendido, capacitación, cierre) |
 
    - Un proyecto nace en `Análisis y Viabilidad` · `Sin Iniciar` · 0 %, con sus cinco etapas creadas.
@@ -167,7 +168,7 @@ Orden de creación obligatorio (por FKs): **Empresa → Área → Usuario → Pr
    Etapa y estatus **no** se editan con `PATCH /proyectos/{id}`; solo con `PATCH /proyectos/{id}/estado` (o solos, por las tareas).
 2. **Líder activo.** `lider_id` debe ser un usuario existente y `activo = true`.
 3. **Solicitud única.** Una solicitud de demanda solo puede originar un proyecto; al crearlo, la solicitud pasa a `En Ejecución`.
-4. **Empresas impactadas.** No se pueden repetir empresas en un mismo proyecto; todas deben existir.
+4. **Empresas impactadas.** Una empresa puede impactarse en varias de sus áreas (una entrada por área, cada una con su nivel y notas); no se puede repetir la misma empresa + área en un proyecto. Empresas y áreas deben existir y cada área pertenecer a su empresa.
 5. **Etapas.** Son siempre las cinco macro-etapas (orden 1–5); no se crean ni se borran. Solo se planifican horas y fechas.
 6. **Asignaciones.** La etapa debe pertenecer al proyecto, el usuario debe estar activo, el proyecto no puede estar `Completado` ni `Cancelado`, y un usuario no puede asignarse dos veces a la misma etapa.
 7. **Semáforo calculado.** `semaforo` no se envía (si llega, se ignora): el backend lo calcula y explica en `semaforo_motivo`.
@@ -248,7 +249,7 @@ Un recurso es una persona **interna**, un **externo** (proveedor/consultor) o un
   "id_puesto": 7, "departamento": "Desarrollo de Software", "id_jefe": 4, "rol": "Usuario",
   "skills": [{ "nombre": "Python", "nivel": "Experto" }, { "nombre": "React", "nivel": "Intermedio" }],
   "capacidad_horas_semanales": "40.00", "porcentaje_proyectos": "80.00", "costo_hora": "450.00",
-  "proveedor": null, "fecha_fin_contrato": null, "activo": true }
+  "id_proveedor": null, "nombre_proveedor": null, "fecha_fin_contrato": null, "activo": true }
 ```
 `costo_hora` llega `null` a los Usuarioes. `id_puesto`/`departamento` pueden ser `null` en registros anteriores a la migración 0002.
 
@@ -266,7 +267,7 @@ Un recurso es una persona **interna**, un **externo** (proveedor/consultor) o un
 | `capacidad_horas_semanales` | decimal | sí | 0–999 |
 | `porcentaje_proyectos` | decimal | no | 0–100, default 100 (el resto es operación/soporte) |
 | `costo_hora` | decimal | no | ≥ 0 |
-| `proveedor`, `fecha_fin_contrato` | string, date | externos | `proveedor` obligatorio en externos; se limpian en otros tipos |
+| `id_proveedor`, `fecha_fin_contrato` | int, date | externos | `id_proveedor` (del catálogo `/proveedores`) obligatorio en externos; se limpian en otros tipos. La respuesta trae además `nombre_proveedor` |
 | `activo` | bool | no | default `true` |
 
 Errores: `403` fuera de alcance; `404` puesto/jefe inexistente; `409` correo duplicado; `422` reglas por tipo o ciclo de jefatura.
@@ -320,7 +321,7 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
   "subproyectos": [] }
 ```
 
-**Espacios por departamento.** Cada proyecto pertenece a `Infraestructura`, `Procesos` o `Desarrollo de Software` (`departamento`; nulo solo en proyectos antiguos sin asignar). Un **proyecto conjunto** (`es_conjunto: true`, sin departamento ni etapas) agrupa un subproyecto por departamento participante (`subproyectos`, cada uno con `id_proyecto_padre`); su avance (ponderado por las horas presupuestadas), fechas, presupuesto, estatus y semáforo (el peor) se consolidan de ellos. Puede tener **tareas generales** propias (sin etapa, no cuentan en el avance) y las tareas del conjunto y de todos sus subproyectos pueden depender entre sí (§6.7). `etapa_actual` es el nombre de una de las etapas del proyecto (nula en un conjunto).
+**Espacios por departamento.** Cada proyecto pertenece a `Infraestructura`, `Procesos` o `Desarrollo de Software` (`departamento`; nulo solo en proyectos antiguos sin asignar). Un **proyecto conjunto** (`es_conjunto: true`, sin departamento) agrupa un subproyecto por departamento participante (`subproyectos`, cada uno con `id_proyecto_padre`); su avance (ponderado por las horas presupuestadas), fechas, presupuesto, estatus y semáforo (el peor) se consolidan de ellos. Tiene **etapas propias** copiadas de una plantilla «General» (§6.4.1) que su líder avanza a mano con `PATCH /proyectos/{id}/estado` (solo `etapa_actual`); al completarse todos los subproyectos queda en la última. Puede tener **tareas generales** propias (en una de sus etapas o sin etapa; no cuentan en el avance) y las tareas del conjunto y de todos sus subproyectos pueden depender entre sí (§6.7). `etapa_actual` es el nombre de una de las etapas del proyecto.
 
 **Permisos.** Crear un proyecto: Gerente de su departamento o Administrador; un conjunto: cualquier Gerente o el Administrador. Editar, cambiar el ciclo, planificar etapas, asignar y gestionar tareas: el líder, el Gerente de su departamento o el Administrador (un conjunto, solo su líder o el Administrador). Todos pueden consultar todo.
 
@@ -369,7 +370,7 @@ Suma (`{ departamento, lider_id }`) o quita un departamento de un conjunto; ambo
 ```json
 { "etapa_actual": "Pruebas y Validación", "estado_proyecto": "En Revisión" }
 ```
-Todos los campos son opcionales, pero hay que enviar al menos uno de `etapa_actual` o `estado_proyecto`. El avance se recalcula con las tareas. `fecha_real_cierre` solo se usa al pasar a `Completado`. Aplica la regla 1 y devuelve `ProyectoDetalle`. Error `422` con el motivo (salto de etapa, estatus no permitido con la lista de válidos o proyecto ya `Completado`/`Cancelado`).
+Todos los campos son opcionales, pero hay que enviar al menos uno de `etapa_actual` o `estado_proyecto`. El avance se recalcula con las tareas. `fecha_real_cierre` solo se usa al pasar a `Completado`. Aplica la regla 1 y devuelve `ProyectoDetalle`. Error `422` con el motivo (salto de etapa, estatus no permitido con la lista de válidos o proyecto ya `Completado`/`Cancelado`). En un **conjunto** solo se envía `etapa_actual` (siguiente o anterior); `estado_proyecto` da `422` porque se consolida de los subproyectos.
 
 ---
 
@@ -378,7 +379,7 @@ Todos los campos son opcionales, pero hay que enviar al menos uno de `etapa_actu
 **`EtapaRead`** (copiada de la plantilla del departamento al crear el proyecto)
 ```json
 { "id_etapa": 1, "id_proyecto": 1, "nombre_etapa": "Construcción y Ejecución", "orden_secuencia": 3,
-  "descripcion": "Se construye: …", "estados_permitidos": ["Activo", "Pausado", "Bloqueado", "Cancelado"],
+  "descripcion": "Se construye: …", "estados_permitidos": ["Activo", "Pausado", "Cancelado"],
   "horas_estimadas": "120.00", "horas_efectivas_reales": "0.00",
   "fecha_inicio_est": null, "fecha_fin_est": null, "estado_etapa": "Activo" }
 ```
@@ -390,12 +391,23 @@ Errores: `404` proyecto o etapa (de otro proyecto); `422` fechas incoherentes.
 #### `GET /proyectos/{id_proyecto}/etapas` → `200`
 Arreglo de `EtapaRead` ordenado por `orden_secuencia`.
 
-### 6.4.1 Configuración por departamento: etapas y etiquetas
+### 6.4.1 Configuración por departamento: plantillas de proyecto y etiquetas
 
-Las edita el Gerente del departamento o el Administrador (`403` si no); cualquiera puede consultarlas. `{departamento}` es un `DepartamentoProyecto` (codificado en la URL).
+Las edita el Gerente del departamento o el Administrador (`403` si no); cualquiera puede consultarlas. `{departamento}` es un `DepartamentoProyecto` (codificado en la URL) o, solo en plantillas, `General`: las fases del proyecto conjunto, que edita cualquier Gerente o el Administrador (su base: Inicio → Planeación → Ejecución → Integración y pruebas → Cierre).
+
+#### Plantillas de proyecto (fases)
+Cada departamento tiene varias plantillas de fases; una es la **base** (se usa si no se elige otra). Al crear un proyecto normal se indica `id_plantilla`; en un conjunto, `id_plantilla` es una plantilla `General` y cada `subproyectos[].id_plantilla` la de su departamento (también en `POST /proyectos/{id}/subproyectos`). La plantilla debe ser del departamento (`422` si no). El proyecto copia las etapas y guarda `id_plantilla_proyecto`: editar o borrar la plantilla no lo afecta.
+
+| Endpoint | Descripción |
+|---|---|
+| `GET /departamentos/{d}/plantillas` | `[{ id_plantilla_proyecto, departamento, nombre, descripcion, es_base, etapas, proyectos }]`, la base primero. Si el departamento no tiene, se crea la base con las macro-etapas. |
+| `POST /departamentos/{d}/plantillas` | `{ nombre, descripcion?, etapas? \| copiar_de? }`: con etapas propias o copiando las de otra (por omisión, la base). Nombre único por departamento (`409`). |
+| `PATCH /plantillas/{id}` | `{ nombre?, descripcion?, etapas? }` (etapas reemplaza la lista). |
+| `POST /plantillas/{id}/base` | La vuelve la base de su departamento. |
+| `DELETE /plantillas/{id}` | No la base (`422`). |
 
 #### `GET|PUT /departamentos/{departamento}/etapas` → `200`
-Plantilla de etapas `[{ departamento, orden, nombre, descripcion, estados_permitidos }]`, inicialmente las cinco macro-etapas. `PUT { "etapas": [{ nombre, descripcion?, estados_permitidos }] }` reemplaza la lista (1–12, nombres únicos); solo afecta a los proyectos que se creen después. En `estados_permitidos` se eligen `En Revisión`, `Pausado`, `Bloqueado`, `Cancelado`; `Activo` siempre se permite, `Sin Iniciar` se agrega a la primera etapa y `Completado` a la última. Cada etapa de un proyecto vale 100 % / n de su avance.
+Compatibilidad: las etapas de la plantilla **base** `[{ departamento, orden, nombre, descripcion, estados_permitidos }]`. `PUT { "etapas": [{ nombre, descripcion?, estados_permitidos }] }` reemplaza la lista de la base (1–12, nombres únicos); solo afecta a los proyectos que se creen después. En `estados_permitidos` se eligen `En Revisión`, `Pausado`, `Cancelado`; `Activo` siempre se permite, `Sin Iniciar` se agrega a la primera etapa y `Completado` a la última. Cada etapa pesa en el avance según sus horas estimadas (igual si alguna no tiene); cada tarea, según sus horas, y cuenta 0 % pendiente, 50 % iniciada y 100 % finalizada.
 
 #### `GET /etiquetas?departamento=` · `POST /departamentos/{departamento}/etiquetas` · `PATCH|DELETE /etiquetas/{id}`
 Etiqueta `{ id_etiqueta, departamento, nombre, color }` (`color` hexadecimal `#rrggbb`, nombre único por departamento sin distinguir mayúsculas: `409`). Al eliminarla se quita de los proyectos.
@@ -502,7 +514,7 @@ Solo registros equivocados (quien gestiona el proyecto); un bloqueo real se resu
 
 `departamento` es el del proyecto de la tarea (null en las generales de un conjunto y en las recurrentes); `id_proyecto_padre`, el conjunto al que pertenece su proyecto si es un subproyecto. Las tareas relacionadas traen su proyecto y departamento para identificar las de otra parte del conjunto.
 
-**Proyectos conjuntos.** Un conjunto no tiene etapas: sus tareas propias (**generales**, p. ej. de coordinación) van con `id_etapa: null`, no consumen presupuesto ni cuentan en el avance (que se consolida de los subproyectos) y las gestiona su líder o el Administrador; su responsable debe ser líder o tener una asignación en alguno de los subproyectos. Las dependencias pueden cruzar entre el conjunto y cualquiera de sus subproyectos (no con proyectos ajenos); los ciclos se validan en todo el conjunto. En comentarios se puede mencionar a cualquier persona del conjunto.
+**Proyectos conjuntos.** Sus tareas propias (**generales**, p. ej. de coordinación) van en una de las etapas del conjunto o con `id_etapa: null`; no consumen presupuesto ni cuentan en el avance (que se consolida de los subproyectos) y las gestiona su líder o el Administrador; su responsable debe ser líder o tener una asignación en alguno de los subproyectos. Las dependencias pueden cruzar entre el conjunto y cualquiera de sus subproyectos (no con proyectos ajenos); los ciclos se validan en todo el conjunto. En comentarios se puede mencionar a cualquier persona del conjunto.
 
 #### `POST /proyectos/{id_proyecto}/tareas` → `201`
 | Campo | Tipo | Obligatorio | Notas |
@@ -591,7 +603,7 @@ Cuerpo: `ConfiguracionLaboral` completo (horas entre 0 y 24; `dias_inactivos` cu
 
 ## 8. Funcionalidad pendiente (sin endpoints todavía)
 
-Las tablas y modelos ya existen en la base de datos, pero la API aún no las expone: **solicitudes de demanda**, **business case**, **evaluación financiera**, **hitos/entregables**, **retrabajo**, **actualizaciones de avance**, **compromisos del cliente**, **realización de valor**, **dependencias entre proyectos** y las vistas analíticas de capacidad/productividad. Tampoco hay autenticación ni listados de asignaciones por usuario (carga de capacidad). Conviene que el frontend deje estas áreas desacopladas hasta que se definan.
+Ninguna: las tablas sin uso (retrabajo, compromisos del cliente, dependencias entre proyectos, evaluación financiera guardada, actualizaciones de avance, realización de valor) se eliminaron en la migración 0031; demanda, business case, beneficios y estatus se exponen en la sección 6.17.
 
 ---
 
@@ -638,7 +650,7 @@ Filtro `id_equipo_trabajo` en `GET /proyectos`, `GET /bloqueos` y `GET /bloqueos
 #### `POST /asistente/token` → `200` `{token, expira}`
 Token de **solo lectura** para que el agente (Google ADK) consulte la API en nombre de quien pregunta. Características:
 - Dura `ASISTENTE_TOKEN_MINUTOS` (15).
-- Solo admite `GET` sobre `/sesion`, `/perfil`, `/usuarios`, `/proyectos`, `/tareas`, `/bloqueos`, `/capacidad`, `/equipos-trabajo` y `/asistente/senales`; lo demás responde `403`.
+- Solo admite `GET` sobre `/sesion`, `/perfil`, `/usuarios`, `/proyectos` (incluye finanzas, pronóstico, riesgos, cambios, estatus, hitos, proveedores y cierre), `/tareas`, `/bloqueos`, `/capacidad`, `/equipos-trabajo`, `/horas`, `/demanda`, `/portafolio`, `/departamentos` y `/asistente/senales`; lo demás responde `403`.
 - Respeta la visibilidad por rol (§2.5).
 - No se puede pedir con otro token del asistente.
 
@@ -665,6 +677,12 @@ Cada pregunta lleva al agente (`ASISTENTE_URL`, con la clave compartida `ASISTEN
 | `espera_dependencia` | Tarea que espera a que otras terminen | — |
 | `desfase` | Tarea con 5 o más días hábiles de atraso contra el plan | El atraso llega a 10 días hábiles |
 | `sobrecarga` | Persona con más de 100 % de carga esta semana; quien gestiona ve a su gente, los demás solo su propia carga | La carga pasa de 120 % |
+| `costo_en_riesgo` | Proyecto con semáforo de costo amarillo o rojo | El semáforo de costo es rojo |
+| `fin_proyectado_tarde` | El fin actual queda después del plan inicial (mismo `desfase_dias` de la tabla) | Más de 10 días hábiles tarde |
+| `riesgo_alto` | Riesgo abierto de severidad ≥ 15 o con revisión vencida | Severidad ≥ 15 |
+| `decision_pendiente` | Cambio propuesto o entregable por validar | Quien consulta es quien decide (el Product Owner, o quien gestiona si es externo) |
+| `estatus_faltante` | Proyecto de primer nivel que lidera sin reporte de estatus esta semana | — |
+| `horas_sin_registrar` | Tiene tareas iniciadas y no registró horas en los días ya transcurridos de la semana | — |
 
 ### 6.13 Reportes y dashboards (`/reportes`)
 
@@ -720,3 +738,58 @@ Cada persona conecta **su** Google Calendar (OAuth, solo lectura de eventos: `ca
 | `POST /calendario/conectar` | `{ url }` de Google para autorizar; al volver, la API redirige a `{APP_URL}/perfil?calendario=conectado\|cancelado\|sin_permiso\|error`. |
 | `GET /calendario/reuniones?mes=AAAA-MM` | `{ mes, horas, reuniones, semanas: [{ inicio (lunes), horas }], correo_google, calculado }`. Por defecto, el mes actual. `422` si no hay conexión o el permiso fue revocado (entonces se borra la conexión). |
 | `DELETE /calendario` | Revoca el permiso en Google y borra la conexión. |
+
+### 6.16 Proveedores externos (`/proveedores` y `/proyectos/{id}/proveedores`)
+
+Proveedores que participan en un proyecto con un **contrato de monto fijo** que se libera en **pagos**. Su gente no entra a la app: cada tarea del proveedor la actualiza un **supervisor interno**.
+
+- **Catálogo** (`/proveedores`): lo administran Gerentes y Administrador; cualquiera lo consulta. Uno en uso no se elimina (`409`): se desactiva (`activo=false`) y deja de ofrecerse para contratos y recursos nuevos. Los recursos externos del Equipo pertenecen a un proveedor (`usuario.id_proveedor`).
+- **Contrato**: uno por proveedor en cada proyecto **de primer nivel** (normal o conjunto); sus tareas pueden estar en cualquier parte de la familia. Desde un subproyecto, `GET` devuelve los del conjunto; crearlos ahí responde `422`. Los gestiona quien gestiona el proyecto **y** ve costos (Gerente o Administrador). Los montos solo los ven ellos (para los demás, `null`).
+- **Tareas del proveedor**: `POST /proyectos/{id}/tareas` con `id_proveedor` (debe tener contrato) e `id_usuario` = supervisor interno. **No llevan horas** (`horas_asignadas` se guarda en 0 y no admiten `horas_reales`): no consumen capacidad, presupuesto ni costo por hora. `TareaRead` trae `id_proveedor` y `nombre_proveedor`.
+- **Pagos**: su suma no excede el contrato. Con `id_hito` (un entregable de la familia del proyecto) se **liberan al aprobarse**; sin él (p. ej. un anticipo) están liberados desde el inicio. Estado calculado: `Pagado` (tiene `fecha_pago`) · `Liberado` · `Programado`. Solo se registra como pagado lo liberado; un pago registrado no cambia de monto ni de entregable (primero se deshace con `fecha_pago: null`). Un entregable que libera un pago no se puede eliminar, ni la tarea que lo contiene (`422`).
+- **Costo** (`GET /proyectos/{id}/costo`): agrega `contratos [{ nombre_proveedor, monto_total, monto_pagado }]`, `monto_contratos`, `monto_contratos_pagado`, `monto_total_planeado` (horas internas + contratos) y `monto_total_ejercido` (horas ejercidas + pagos).
+
+| Método y ruta | Descripción |
+| :--- | :--- |
+| `GET /proveedores?activo=` | `[{ id_proveedor, nombre, contacto_nombre, contacto_correo, contacto_telefono, notas, activo, contratos, contratos_abiertos, recursos_externos, monto_contratado, monto_pagado }]` (contratos de proyectos visibles). |
+| `POST /proveedores` | `{ nombre, contacto_nombre?, contacto_correo?, contacto_telefono?, notas? }`. Nombre único sin distinguir mayúsculas (`409`). |
+| `GET` / `PATCH` / `DELETE /proveedores/{id}` | `PATCH` parcial (incluye `activo`). `DELETE`: `409` si tiene contratos, tareas o recursos externos. |
+| `GET /proveedores/{id}/contratos` | Sus contratos en los proyectos visibles (`ContratoRead` + `nombre_proyecto`, `estado_proyecto`). |
+| `GET /proyectos/{id}/proveedores` | `ContratoRead[]`: proveedor y contacto, `numero_contrato`, `alcance`, vigencia, responsable, montos (`monto_total`, `monto_programado`, `monto_liberado`, `monto_pagado`, `monto_sin_programar`), `pagos` y `avance { tareas, finalizadas, vencidas, porcentaje, entregables_pendientes, entregables_atrasados, esperando: TareaRelacionada[] }` (`esperando`: tareas de otros sin terminar que dependen de una tarea del proveedor sin terminar). |
+| `POST /proyectos/{id}/proveedores` | `{ id_proveedor, monto_total, numero_contrato?, alcance?, fecha_inicio?, fecha_fin?, id_responsable? }`. `409` si ya tiene contrato. |
+| `PATCH` / `DELETE /proyectos/{id}/proveedores/{id_contrato}` | El proveedor no cambia. `monto_total` no baja de la suma de los pagos. `DELETE`: `409` si el proveedor tiene tareas en el proyecto o pagos registrados. |
+| `POST /proyectos/{id}/proveedores/{id_contrato}/pagos` | `{ concepto, monto, id_hito?, fecha_programada? }` → `ContratoRead`. |
+| `PATCH /proyectos/{id}/proveedores/{id_contrato}/pagos/{id_pago}` | Parcial; `{ fecha_pago, referencia }` registra el pago, `fecha_pago: null` lo deshace → `ContratoRead`. |
+| `DELETE /proyectos/{id}/proveedores/{id_contrato}/pagos/{id_pago}` | Solo si no está pagado → `ContratoRead`. |
+
+### 6.17 Control PMO: horas, finanzas, plan, riesgos, estatus, valor y portafolio
+
+Todo se calcula al momento salvo los registros capturados. Montos solo para Gerente y Administrador; quien gestiona el proyecto edita (en un conjunto, cada riesgo o lección se edita con el `id_proyecto` donde vive).
+
+**Semáforos.** `semaforo` (plazo): el peor entre el avance real contra el esperado (días hábiles, pesos por horas; ≥ 15 puntos Rojo, ≥ 5 Amarillo), y el fin actual (proyectado, nunca antes de hoy; o el cierre real) contra el **plan inicial** (`fecha_plan_inicial`; sin tareas, la fecha comprometida): > 10 días hábiles Rojo, > 0 Amarillo. Son los mismos días que `desfase_dias`, incluidos los aceptados con cambios aprobados. `semaforo_costo`: CPI < 0.85 o EAC > 110 % del presupuesto → Rojo; CPI < 0.95 o EAC > presupuesto → Amarillo; nulo sin costo real. `fecha_proyectada`: fin por ruta crítica. Los tres vienen en `ProyectoRead`.
+
+**Desfase contra el plan inicial** (también en `ProyectoRead`, calculado al leer): `fecha_plan_inicial` es el fin de la última tarea en la primera versión del plan (línea base v1; un subproyecto usa las suyas dentro de la del conjunto). Sin línea base, `plan_fijado: false` y se usa la última tarea del plan actual (provisional). `fecha_fin_esperada` es el cierre real o, abierto, el fin proyectado (nunca antes de hoy). `desfase_dias` = días hábiles del plan inicial al fin actual (+ tarde, − ventaja) y `desfase_aprobado_dias` = días ya aceptados con cambios aprobados.
+
+| Endpoint | Descripción |
+|---|---|
+| `GET /horas/semana?semana=&id_usuario=` | `SemanaHoras`: tareas de la persona en la semana con horas por día. La persona, su Gerente o el Administrador. |
+| `PUT /horas/semana` | `{ id_usuario?, celdas: [{ id_tarea, fecha, horas }] }`; `horas: 0` borra. Sin días futuros, sin tareas de proveedor, ≤ 24 h por día. `tarea.horas_reales` = suma de registros; capturar `horas_reales` al finalizar registra la diferencia (no puede ser menor a lo registrado). |
+| `GET /tareas/{id}/horas` | Registros de la tarea. |
+| `GET` / `PUT /proyectos/{id}/presupuesto` | Por partida (mano de obra, proveedores, otros): aprobado, planeado y ejercido. Se fija solo en el proyecto de primer nivel. |
+| `GET` / `POST /proyectos/{id}/gastos`, `PATCH` / `DELETE …/{id_gasto}` | `{ concepto, categoria: Licencias|Infraestructura|Servicios|Otro, monto, fecha, pagado, nota? }`. |
+| `GET /proyectos/{id}/valor-ganado` | `{ unidad: $|%, con_presupuesto, bac, pv, ev, ac, cv, sv, cpi, spi, eac, etc, vac, tcpi, avance_real, avance_esperado, curva: [{ fecha, pv, ev, ac }] }`. Sin permiso de montos, en % del BAC. |
+| `GET /proyectos/{id}/flujo-caja` | Por mes: planeado y real de mano de obra, proveedores y gastos, y acumulados. |
+| `GET /proyectos/{id}/pronostico` | `{ fecha_proyectada, fecha_comprometida, desfase_dias, ruta_critica, tareas }` con inicio/fin proyectados, holgura y atraso (días hábiles) por tarea abierta. |
+| `GET` / `POST /proyectos/{id}/lineas-base` | Versiones y el plan vigente; `POST { motivo, actualizar_tareas }` fija una (con `actualizar_tareas`, las fechas vigentes pasan a ser la línea base de las tareas abiertas). |
+| `GET` / `POST /proyectos/{id}/cambios`, `PATCH` / `DELETE …/{id_cambio}` | `{ titulo, descripcion, justificacion?, tipo, impacto_dias, impacto_horas, impacto_monto, partida }`; solo se editan o borran propuestos. |
+| `POST /proyectos/{id}/cambios/{id_cambio}/decision` | `{ aprobar, comentario? }`. Product Owner (o quien gestiona si es externo). Aprobado: mueve la fecha comprometida (días hábiles), las horas y la partida, y fija una línea base del proyecto (las tareas conservan la suya). |
+| `GET` / `POST /proyectos/{id}/riesgos`, `PATCH` / `DELETE …/{id_riesgo}` | Probabilidad e impacto 1–5, `severidad`, `nivel`, estrategia, plan, responsable, revisión; `estado: Abierto|Cerrado` por `PATCH`. |
+| `POST /proyectos/{id}/riesgos/{id_riesgo}/materializar` | `{ id_tarea?, causa_raiz, responsable_origen, descripcion? }` registra el bloqueo y liga el riesgo. |
+| `GET` / `PUT /proyectos/{id}/estatus` | Reporte semanal `{ semana?, semaforo_lider, logros, proximos_pasos, decisiones_requeridas?, riesgos_problemas? }`; uno por semana con foto de avance, semáforos y fecha proyectada. |
+| `GET` / `PUT /proyectos/{id}/business-case` | Beneficios anuales, costo de operación, inversión (o presupuesto / costo planeado), horizonte; `evaluacion { roi, payback_meses, relacion_beneficio_costo, … }`. |
+| `GET` / `POST /proyectos/{id}/beneficios`, `DELETE …/{id_beneficio}` | Beneficio realizado por mes contra el estimado (`cumplimiento`). |
+| `GET /proyectos/{id}/cierre`, `POST …/cierre/aceptacion` | Lista de cierre calculada; la aceptación exige todos los puntos y la registra el Product Owner (o quien gestiona si es externo). |
+| `GET` / `POST /proyectos/{id}/lecciones`, `DELETE …/{id_leccion}` | `{ tipo: Acierto|Mejora, categoria, descripcion, recomendacion? }`. |
+| `GET` / `POST /demanda`, `PATCH` / `DELETE /demanda/{id}` | Solicitudes con `puntaje` (35 % valor, 25 % urgencia, 20 % riesgo de no hacer, 20 % alineación). Gerente y Administrador ven todas y priorizan; un proyecto creado con `id_solicitud` la pasa a `En Ejecución`. |
+| `GET /portafolio/capacidad?meses=6` | Por departamento y mes: capacidad planificable, horas comprometidas en tareas abiertas y demanda en cartera. Gerente y Administrador. |
+

@@ -99,7 +99,7 @@ _RUTAS_ASISTENTE = tuple(
     f"{settings.API_V1_PREFIX}{r}"
     for r in (
         "/sesion", "/perfil", "/usuarios", "/proyectos", "/tareas", "/bloqueos", "/capacidad", "/equipos-trabajo",
-        "/asistente/senales",
+        "/asistente/senales", "/horas", "/demanda", "/portafolio", "/departamentos",
     )
 )
 

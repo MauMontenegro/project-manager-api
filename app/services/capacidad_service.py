@@ -60,7 +60,7 @@ async def calcular(db: AsyncSession, usuarios: list[Usuario], desde: date, seman
     tareas: dict[int, list[_CargaTarea]] = defaultdict(list)
     filas = await db.execute(
         select(Tarea.id_usuario, Tarea.horas_asignadas, Tarea.fecha_inicio, Tarea.fecha_fin)
-        .outerjoin(EtapaProyecto, EtapaProyecto.id_etapa == Tarea.id_etapa)  # las propias de un conjunto no tienen etapa
+        .outerjoin(EtapaProyecto, EtapaProyecto.id_etapa == Tarea.id_etapa)  # las generales de un conjunto pueden no tener etapa
         .join(Proyecto, Proyecto.id_proyecto == Tarea.id_proyecto)
         .where(
             Tarea.id_usuario.in_(ids),

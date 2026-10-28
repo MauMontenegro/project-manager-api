@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import NivelImpacto, TipoDependencia, in_check
+from app.models.enums import NivelImpacto, in_check
 
 if TYPE_CHECKING:
     from app.models.operacion import EtapaProyecto
@@ -38,17 +38,20 @@ class AsignacionRecurso(Base):
 
 
 class ProyectoEmpresaImpactada(Base):
-    __tablename__ = "proyecto_empresa_impactada"
-    __table_args__ = (in_check("nivel_impacto", NivelImpacto, "nivel_impacto"),)
+    """Un área impactada de una empresa: una empresa puede tener varias áreas en el mismo proyecto."""
 
+    __tablename__ = "proyecto_empresa_impactada"
+    __table_args__ = (
+        in_check("nivel_impacto", NivelImpacto, "nivel_impacto"),
+        UniqueConstraint("id_proyecto", "id_empresa", "id_area", name="uq_proyecto_empresa_impactada_area"),
+    )
+
+    id_impacto: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     id_proyecto: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+        BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE")
     )
     id_empresa: Mapped[int] = mapped_column(
-        BigInteger,
-        ForeignKey("empresa.id_empresa", ondelete="CASCADE", onupdate="CASCADE"),
-        primary_key=True,
-        index=True,
+        BigInteger, ForeignKey("empresa.id_empresa", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
     # Nulo solo en registros anteriores a que se pidiera el área.
     id_area: Mapped[int | None] = mapped_column(
@@ -59,30 +62,3 @@ class ProyectoEmpresaImpactada(Base):
 
     proyecto: Mapped[Proyecto] = relationship(back_populates="empresas_impactadas")
     empresa: Mapped[Empresa] = relationship(back_populates="proyectos_impactados")
-
-
-class ProyectoDependencia(Base):
-    __tablename__ = "proyecto_dependencia"
-    __table_args__ = (
-        in_check("tipo_dependencia", TipoDependencia, "tipo_dependencia"),
-        CheckConstraint("id_proyecto_origen <> id_proyecto_dependiente", name="sin_autodependencia"),
-    )
-
-    id_proyecto_origen: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
-    )
-    id_proyecto_dependiente: Mapped[int] = mapped_column(
-        BigInteger,
-        ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"),
-        primary_key=True,
-        index=True,
-    )
-    tipo_dependencia: Mapped[str] = mapped_column(String(50))
-    descripcion_dependencia: Mapped[str | None] = mapped_column(Text)
-
-    proyecto_origen: Mapped[Proyecto] = relationship(
-        back_populates="dependencias_como_origen", foreign_keys=[id_proyecto_origen]
-    )
-    proyecto_dependiente: Mapped[Proyecto] = relationship(
-        back_populates="dependencias_como_dependiente", foreign_keys=[id_proyecto_dependiente]
-    )

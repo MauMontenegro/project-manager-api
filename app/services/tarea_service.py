@@ -1,11 +1,15 @@
 """Tareas de proyecto y de tareas recurrentes (operación).
 
 De proyecto: cada cambio que afecta al avance (alta, baja, estado o etapa) lo recalcula y puede hacer
-avanzar el proyecto de etapa (ver avance_service). Un proyecto conjunto no tiene etapas: sus tareas
-propias van sin etapa y no cuentan en su avance (que se consolida de los subproyectos); su tablero muestra
+avanzar el proyecto de etapa (ver avance_service). En un proyecto conjunto, sus tareas
+propias van en una de sus etapas o sin etapa, y no cuentan en su avance (que se consolida de los subproyectos); su tablero muestra
 además las de todos sus subproyectos, que solo se editan en el suyo. Las dependencias pueden cruzar entre
 el conjunto y sus subproyectos. Recurrentes: las genera recurrente_service y se gestionan igual (kanban,
 horas, comentarios), sin etapa, dependencias ni presupuesto.
+
+Proveedores: una tarea de proyecto puede realizarla un proveedor con contrato en el proyecto (`id_proveedor`). Su
+responsable es entonces el supervisor interno que la actualiza, y no lleva horas (se paga por contrato): no consume
+capacidad, presupuesto ni costo por hora. Lo demás (dependencias, bloqueos, desfases, entregables) es igual.
 
 Desfases: al crearla, la tarea de proyecto guarda su línea base (fechas originales). Cada cambio de fechas queda
 como reprogramación; retrasar la fecha límite exige motivo y puede atribuirse a uno de sus bloqueos (ver
@@ -22,7 +26,7 @@ from app.core.security import Actor, exigir
 from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.departamento import Etiqueta
 from app.models.enums import EstadoProyecto, EstadoTarea, Frecuencia
-from app.models.operacion import BloqueoInterrupcion, EtapaProyecto, ReprogramacionTarea, Tarea, TareaDependencia
+from app.models.operacion import BloqueoInterrupcion, EtapaProyecto, HitoEntregable, ReprogramacionTarea, Tarea, TareaDependencia
 from app.models.organizacion import Usuario
 from app.models.proyecto import Proyecto
 from app.models.recurrente import TareaRecurrente
@@ -32,9 +36,10 @@ from app.schemas.tarea import (
     _fechas_coherentes,
 )
 from app.schemas.departamento import EtiquetaRead
+from app.models.proveedor import Proveedor
 from app.services import (
     auditoria_service, avance_service, bloqueo_service, calendario, colaboracion_service, configuracion_service,
-    conjunto_service, hito_service, recurrente_service, visibilidad,
+    conjunto_service, contrato_service, hito_service, horas_service, recurrente_service, visibilidad,
 )
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden gestionar sus tareas"
@@ -88,6 +93,7 @@ def _leer(t: Tarea, num_comentarios: int, hitos: tuple[int, int], config, ahora:
         # Las de su tarea recurrente o, en una de proyecto, las del proyecto (para filtrar todas por tipo).
         etiquetas=[EtiquetaRead.model_validate(x) for x in (r.etiquetas if r else p.etiquetas if p else [])],
         id_usuario=t.id_usuario, nombre_usuario=t.usuario.nombre,
+        id_proveedor=t.id_proveedor, nombre_proveedor=t.proveedor.nombre if t.proveedor else None,
         titulo=t.titulo, descripcion=t.descripcion, horas_asignadas=t.horas_asignadas, horas_reales=t.horas_reales,
         fecha_inicio=t.fecha_inicio,
         fecha_fin=t.fecha_fin, estado=t.estado, fecha_creacion=t.fecha_creacion, fecha_finalizacion=t.fecha_finalizacion,
@@ -97,6 +103,7 @@ def _leer(t: Tarea, num_comentarios: int, hitos: tuple[int, int], config, ahora:
 def _consulta():
     return select(Tarea).options(
         selectinload(Tarea.proyecto).selectinload(Proyecto.etiquetas), selectinload(Tarea.etapa), selectinload(Tarea.usuario),
+        selectinload(Tarea.proveedor),
         selectinload(Tarea.recurrente).selectinload(TareaRecurrente.etiquetas),
         # Mismo proyecto que la tarea a veces: se cargan igual (con etiquetas) para que una ruta no deje a la otra a medias.
         selectinload(Tarea.dependencias).selectinload(Tarea.proyecto).selectinload(Proyecto.etiquetas),
@@ -139,12 +146,10 @@ async def _proyecto_abierto(db: AsyncSession, id_proyecto: int) -> Proyecto:
 
 
 async def _validar_etapa(db: AsyncSession, proyecto: Proyecto, id_etapa: int | None) -> None:
-    """Obligatoria y del proyecto; en un conjunto (que no tiene etapas), ninguna."""
-    if proyecto.es_conjunto:
-        if id_etapa is not None:
-            raise BusinessRuleError("Las tareas propias de un proyecto conjunto no tienen etapa")
-        return
+    """Obligatoria y del proyecto; en un conjunto (tareas generales), opcional y de sus propias etapas."""
     if id_etapa is None:
+        if proyecto.es_conjunto:
+            return
         raise BusinessRuleError("Indica la etapa de la tarea")
     etapa = await db.get(EtapaProyecto, id_etapa)
     if etapa is None or etapa.id_proyecto != proyecto.id_proyecto:
@@ -173,6 +178,22 @@ async def _validar_persona(db: AsyncSession, proyecto: Proyecto, id_usuario: int
     )
     if not asignado:
         raise BusinessRuleError(f"'{usuario.nombre}' no forma parte del proyecto: asígnalo primero en Asignaciones")
+
+
+async def _validar_proveedor(db: AsyncSession, proyecto: Proyecto, id_proveedor: int | None) -> None:
+    """Solo un proveedor con contrato en el proyecto (en un subproyecto, en su conjunto)."""
+    if id_proveedor is None:
+        return
+    if id_proveedor not in await contrato_service.proveedores_contratados(db, proyecto):
+        proveedor = await db.get(Proveedor, id_proveedor)
+        nombre = f"«{proveedor.nombre}»" if proveedor else f"El proveedor {id_proveedor}"
+        raise BusinessRuleError(f"{nombre} no tiene contrato en el proyecto: agrégalo primero en Proveedores")
+
+
+def _sin_horas_si_es_de_proveedor(tarea: Tarea) -> None:
+    """El trabajo de un proveedor se paga por contrato: su tarea no lleva horas."""
+    if tarea.id_proveedor is not None:
+        tarea.horas_asignadas, tarea.horas_reales = Decimal(0), None
 
 
 async def _resolver_dependencias(db: AsyncSession, proyecto: Proyecto, ids: list[int], *, id_tarea: int | None = None) -> list[Tarea]:
@@ -282,7 +303,8 @@ async def validar_proyecto_contra_tareas(db: AsyncSession, proyecto: Proyecto) -
 
 # ---------- Trazabilidad (bitácora, entidad = "tarea") ----------
 CAMPOS_TRAZADOS = (
-    "titulo", "descripcion", "id_etapa", "id_usuario", "horas_asignadas", "horas_reales", "fecha_inicio", "fecha_fin", "estado",
+    "titulo", "descripcion", "id_etapa", "id_usuario", "id_proveedor", "horas_asignadas", "horas_reales", "fecha_inicio", "fecha_fin",
+    "estado",
 )
 
 
@@ -293,6 +315,11 @@ def _foto(tarea: Tarea) -> dict:
 async def _nombre_usuario(db: AsyncSession, id_usuario: int | None) -> str:
     u = await db.get(Usuario, id_usuario) if id_usuario else None
     return u.nombre if u else "—"
+
+
+async def _nombre_proveedor(db: AsyncSession, id_proveedor: int | None) -> str:
+    p = await db.get(Proveedor, id_proveedor) if id_proveedor else None
+    return p.nombre if p else "la DTI"
 
 
 async def _nombre_etapa(db: AsyncSession, id_etapa: int | None) -> str:
@@ -335,6 +362,8 @@ async def _registrar_cambios(db: AsyncSession, actor: Actor, tarea: Tarea, antes
             partes.append(f"Responsable: {await _nombre_usuario(db, a)} → {await _nombre_usuario(db, d)}")
         elif campo == "id_etapa":
             partes.append(f"Etapa: {await _nombre_etapa(db, a)} → {await _nombre_etapa(db, d)}")
+        elif campo == "id_proveedor":
+            partes.append(f"La realiza: {await _nombre_proveedor(db, a)} → {await _nombre_proveedor(db, d)}")
         elif campo == "titulo":
             partes.append(f"Título: «{a}» → «{d}»")
         elif campo == "descripcion":
@@ -454,10 +483,13 @@ async def crear_tarea(db: AsyncSession, actor: Actor, id_proyecto: int, data: Ta
     exigir(_gestiona(actor, proyecto), MSG_GESTION)
     await _validar_etapa(db, proyecto, data.id_etapa)
     await _validar_persona(db, proyecto, data.id_usuario)
-    await _validar_limites(db, proyecto, inicio=data.fecha_inicio, fin=data.fecha_fin, horas=data.horas_asignadas)
+    await _validar_proveedor(db, proyecto, data.id_proveedor)
+    horas = Decimal(0) if data.id_proveedor is not None else data.horas_asignadas
+    await _validar_limites(db, proyecto, inicio=data.fecha_inicio, fin=data.fecha_fin, horas=horas)
     dependencias = await _resolver_dependencias(db, proyecto, data.dependencias)
 
     tarea = Tarea(id_proyecto=id_proyecto, **data.model_dump(exclude={"dependencias"}))
+    _sin_horas_si_es_de_proveedor(tarea)
     tarea.fecha_inicio_base, tarea.fecha_fin_base = data.fecha_inicio, data.fecha_fin
     tarea.estado = data.estado.value
     tarea.dependencias = dependencias
@@ -467,8 +499,9 @@ async def crear_tarea(db: AsyncSession, actor: Actor, id_proyecto: int, data: Ta
     await db.flush()
     auditoria_service.registrar(
         db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion="alta",
-        resumen=f"Creó la tarea · responsable {await _nombre_usuario(db, tarea.id_usuario)} · {_fmt(tarea.horas_asignadas)}"
-        f" · {tarea.estado}" + (f" · depende de {await _titulos(db, [d.id_tarea for d in dependencias])}" if dependencias else ""),
+        resumen=f"Creó la tarea · responsable {await _nombre_usuario(db, tarea.id_usuario)}"
+        + (f" · la realiza {await _nombre_proveedor(db, tarea.id_proveedor)}" if tarea.id_proveedor else f" · {_fmt(tarea.horas_asignadas)}")
+        + f" · {tarea.estado}" + (f" · depende de {await _titulos(db, [d.id_tarea for d in dependencias])}" if dependencias else ""),
     )
     await avance_service.recalcular(db, proyecto, por_tareas=True)
     await bloqueo_service.sincronizar_dependencias(db)
@@ -496,20 +529,30 @@ async def actualizar_tarea(db: AsyncSession, actor: Actor, id_tarea: int, data: 
         await _validar_etapa(db, proyecto, cambios["id_etapa"])
     if "id_usuario" in cambios:
         await _validar_persona(db, proyecto, cambios["id_usuario"])
+    if cambios.get("id_proveedor") is not None:
+        await _validar_proveedor(db, proyecto, cambios["id_proveedor"])
+    if cambios.get("horas_reales") is not None and cambios.get("id_proveedor", tarea.id_proveedor) is not None:
+        raise BusinessRuleError("Las tareas de un proveedor no registran horas: se pagan por contrato")
     nuevas_dependencias = cambios.pop("dependencias", None)
     if nuevas_dependencias is not None:
         nuevas_dependencias = await _resolver_dependencias(db, proyecto, nuevas_dependencias, id_tarea=tarea.id_tarea)
 
     antes = _foto(tarea)
+    antes_reales = tarea.horas_reales
     for campo, valor in cambios.items():
         setattr(tarea, campo, valor.value if isinstance(valor, EstadoTarea) else valor)
+    _sin_horas_si_es_de_proveedor(tarea)
     reprogramacion = await _reprogramar(db, actor, tarea, antes, motivo, id_bloqueo_causa)
     if nuevas_dependencias is not None:
         tarea.dependencias = nuevas_dependencias
     if "estado" in cambios:
         _validar_inicio(tarea)
     if cambios.get("horas_reales") is not None and tarea.estado != EstadoTarea.FINALIZADO.value:
-        raise BusinessRuleError("Las horas reales se registran al finalizar la tarea")
+        raise BusinessRuleError("Las horas reales se capturan al finalizar la tarea; mientras tanto, usa el registro de horas")
+    if cambios.get("horas_reales") is not None:
+        await horas_service.ajustar_al_finalizar(db, tarea, cambios["horas_reales"])
+    elif "horas_reales" in cambios:
+        tarea.horas_reales = antes_reales  # se derivan del registro de horas: no se borran a mano
     try:
         _fechas_coherentes(tarea.fecha_inicio, tarea.fecha_fin)
     except ValueError as e:
@@ -533,9 +576,10 @@ async def _actualizar_recurrente(db: AsyncSession, actor: Actor, tarea: Tarea, d
     dependencias: el resto de las reglas (estado, horas reales, fechas, bitácora) son las mismas."""
     exigir(recurrente_service.gestiona_persona(actor, tarea.usuario), recurrente_service.MSG_GESTION)
     cambios = data.model_dump(exclude_unset=True, exclude={"motivo_cambio", "id_bloqueo_causa"})
-    if cambios.get("id_etapa") is not None or cambios.pop("dependencias", None):
-        raise BusinessRuleError("Una tarea recurrente no tiene etapa ni dependencias")
+    if cambios.get("id_etapa") is not None or cambios.pop("dependencias", None) or cambios.get("id_proveedor") is not None:
+        raise BusinessRuleError("Una tarea recurrente no tiene etapa, dependencias ni proveedor")
     cambios.pop("id_etapa", None)
+    cambios.pop("id_proveedor", None)
     for campo in ("titulo", "id_usuario", "horas_asignadas", "fecha_inicio", "fecha_fin", "estado"):
         if campo in cambios and cambios[campo] is None:
             raise BusinessRuleError(f"{campo} no puede ser nulo")
@@ -546,10 +590,15 @@ async def _actualizar_recurrente(db: AsyncSession, actor: Actor, tarea: Tarea, d
         exigir(recurrente_service.gestiona_persona(actor, nuevo), recurrente_service.MSG_GESTION)
 
     antes = _foto(tarea)
+    antes_reales = tarea.horas_reales
     for campo, valor in cambios.items():
         setattr(tarea, campo, valor.value if isinstance(valor, EstadoTarea) else valor)
     if cambios.get("horas_reales") is not None and tarea.estado != EstadoTarea.FINALIZADO.value:
-        raise BusinessRuleError("Las horas reales se registran al finalizar la tarea")
+        raise BusinessRuleError("Las horas reales se capturan al finalizar la tarea; mientras tanto, usa el registro de horas")
+    if cambios.get("horas_reales") is not None:
+        await horas_service.ajustar_al_finalizar(db, tarea, cambios["horas_reales"])
+    elif "horas_reales" in cambios:
+        tarea.horas_reales = antes_reales  # se derivan del registro de horas: no se borran a mano
     try:
         _fechas_coherentes(tarea.fecha_inicio, tarea.fecha_fin)
     except ValueError as e:
@@ -574,6 +623,9 @@ async def eliminar_tarea(db: AsyncSession, actor: Actor, id_tarea: int) -> None:
         return
     proyecto = await _proyecto_abierto(db, tarea.id_proyecto)
     exigir(_gestiona(actor, proyecto), MSG_GESTION)
+    await contrato_service.exigir_hitos_sin_pagos(
+        db, list(await db.scalars(select(HitoEntregable.id_hito).where(HitoEntregable.id_tarea == tarea.id_tarea)))
+    )
     auditoria_service.registrar(
         db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion="baja",
         resumen=f"Eliminó la tarea «{tarea.titulo}»",

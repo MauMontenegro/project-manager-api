@@ -1,23 +1,33 @@
 from app.models.calendario_google import ConexionCalendario
 from app.models.configuracion import ConfiguracionLaboral
+from app.models.control import (
+    BeneficioRealizado, GastoProyecto, LeccionAprendida, LineaBaseProyecto, RegistroHoras, ReporteEstatus, Riesgo, SolicitudCambio,
+)
 from app.models.demanda import SolicitudDemanda
-from app.models.departamento import Etiqueta, PlantillaEtapa
+from app.models.departamento import Etiqueta, PlantillaEtapa, PlantillaProyecto
 from app.models.equipo import Ausencia, Bitacora, Skill, UsuarioSkill
 from app.models.equipo_trabajo import EquipoTrabajo
 from app.models.operacion import (
-    BloqueoInterrupcion, ComentarioTarea, EtapaProyecto, HitoEntregable, Mencion, RegistroRetrabajo, ReprogramacionTarea,
+    BloqueoInterrupcion, ComentarioTarea, EtapaProyecto, HitoEntregable, Mencion, ReprogramacionTarea,
     Tarea, TareaDependencia,
 )
 from app.models.organizacion import Area, Empresa, Puesto, Usuario
-from app.models.proyecto import BusinessCase, EvaluacionFinanciera, Proyecto
+from app.models.proveedor import ContratoProveedor, PagoProveedor, Proveedor
+from app.models.proyecto import BusinessCase, Proyecto
 from app.models.recurrente import TareaRecurrente
 from app.models.reporte import CanalChat, DashboardReporte, EnvioReporte, InformeReporte
-from app.models.seguimiento import ActualizacionAvance, CompromisoCliente, RealizacionValor
-from app.models.tablas_uniones import AsignacionRecurso, ProyectoDependencia, ProyectoEmpresaImpactada
+from app.models.tablas_uniones import AsignacionRecurso, ProyectoEmpresaImpactada
 
 __all__ = [
-    "ActualizacionAvance",
     "Area",
+    "BeneficioRealizado",
+    "GastoProyecto",
+    "LeccionAprendida",
+    "LineaBaseProyecto",
+    "RegistroHoras",
+    "ReporteEstatus",
+    "Riesgo",
+    "SolicitudCambio",
     "AsignacionRecurso",
     "Ausencia",
     "Bitacora",
@@ -25,26 +35,25 @@ __all__ = [
     "BusinessCase",
     "CanalChat",
     "ComentarioTarea",
-    "CompromisoCliente",
     "ConexionCalendario",
     "ConfiguracionLaboral",
+    "ContratoProveedor",
     "DashboardReporte",
     "Empresa",
     "EnvioReporte",
     "EquipoTrabajo",
     "EtapaProyecto",
     "Etiqueta",
-    "EvaluacionFinanciera",
     "HitoEntregable",
     "InformeReporte",
     "Mencion",
+    "PagoProveedor",
     "PlantillaEtapa",
+    "PlantillaProyecto",
+    "Proveedor",
     "Proyecto",
-    "ProyectoDependencia",
     "Puesto",
     "ProyectoEmpresaImpactada",
-    "RealizacionValor",
-    "RegistroRetrabajo",
     "ReprogramacionTarea",
     "Skill",
     "SolicitudDemanda",

@@ -20,6 +20,15 @@ class DepartamentoProyecto(StrEnum):
     DESARROLLO_SOFTWARE = "Desarrollo de Software"
 
 
+class AmbitoPlantilla(StrEnum):
+    """De quién es una plantilla de proyecto: de un departamento o «General» (la del proyecto conjunto)."""
+
+    INFRAESTRUCTURA = "Infraestructura"
+    PROCESOS = "Procesos"
+    DESARROLLO_SOFTWARE = "Desarrollo de Software"
+    GENERAL = "General"
+
+
 class TipoRecurso(StrEnum):
     INTERNO = "Interno"
     EXTERNO = "Externo"
@@ -68,7 +77,6 @@ class EstadoProyecto(StrEnum):
     ACTIVO = "Activo"
     EN_REVISION = "En Revisión"
     PAUSADO = "Pausado"
-    BLOQUEADO = "Bloqueado"
     CANCELADO = "Cancelado"
     COMPLETADO = "Completado"
 
@@ -93,7 +101,7 @@ class NombreEtapa(StrEnum):
 
 
 class EstadoTarea(StrEnum):
-    """Columnas del kanban. Solo `Finalizado` cuenta para el avance."""
+    """Columnas del kanban. Para el avance: pendiente 0 %, iniciada 50 %, finalizada 100 % (regla 0-50-100)."""
 
     PENDIENTE = "Pendiente"
     EN_PROGRESO = "En progreso"
@@ -125,6 +133,15 @@ class TipoHito(StrEnum):
     ENTREGABLE = "Entregable"
 
 
+class EstadoPago(StrEnum):
+    """Pago de un contrato de proveedor. Se calcula: `Pagado` si tiene fecha de pago; `Liberado` si no depende de un
+    entregable o este ya se aprobó; si no, `Programado`."""
+
+    PROGRAMADO = "Programado"
+    LIBERADO = "Liberado"
+    PAGADO = "Pagado"
+
+
 class CausaRaiz(StrEnum):
     CAMBIO_PRIORIDAD = "Cambio de Prioridad"
     DEPENDENCIA_EXTERNA = "Dependencia Externa"
@@ -145,23 +162,64 @@ class ResponsableOrigen(StrEnum):
     TERCERO = "Tercero"
 
 
-class EstadoCompromiso(StrEnum):
-    PENDIENTE = "Pendiente"
-    CUMPLIDO = "Cumplido"
-    VENCIDO = "Vencido"
-    CANCELADO = "Cancelado"
-
-
 class NivelImpacto(StrEnum):
     ALTO = "Alto"
     MEDIO = "Medio"
     BAJO = "Bajo"
 
 
-class TipoDependencia(StrEnum):
-    BLOQUEANTE = "Bloqueante"
-    SECUENCIAL = "Secuencial"
-    INFORMATIVA = "Informativa"
+class CategoriaGasto(StrEnum):
+    LICENCIAS = "Licencias"
+    INFRAESTRUCTURA = "Infraestructura"
+    SERVICIOS = "Servicios"
+    OTRO = "Otro"
+
+
+class PartidaPresupuesto(StrEnum):
+    MANO_OBRA = "Mano de obra"
+    PROVEEDORES = "Proveedores"
+    OTROS = "Otros"
+
+
+class TipoCambio(StrEnum):
+    ALCANCE = "Alcance"
+    PLAZO = "Plazo"
+    COSTO = "Costo"
+    RECURSOS = "Recursos"
+
+
+class EstadoCambio(StrEnum):
+    PROPUESTA = "Propuesta"
+    APROBADA = "Aprobada"
+    RECHAZADA = "Rechazada"
+
+
+class CategoriaRiesgo(StrEnum):
+    ALCANCE = "Alcance"
+    PLAZO = "Plazo"
+    COSTO = "Costo"
+    CALIDAD = "Calidad"
+    PROVEEDOR = "Proveedor"
+    TECNOLOGIA = "Tecnología"
+    ORGANIZACIONAL = "Organizacional"
+
+
+class EstrategiaRiesgo(StrEnum):
+    EVITAR = "Evitar"
+    MITIGAR = "Mitigar"
+    TRANSFERIR = "Transferir"
+    ACEPTAR = "Aceptar"
+
+
+class EstadoRiesgo(StrEnum):
+    ABIERTO = "Abierto"
+    MATERIALIZADO = "Materializado"
+    CERRADO = "Cerrado"
+
+
+class TipoLeccion(StrEnum):
+    ACIERTO = "Acierto"
+    MEJORA = "Mejora"
 
 
 def in_check(column: str, enum: type[StrEnum], name: str) -> CheckConstraint:

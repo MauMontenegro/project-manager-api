@@ -1,24 +1,23 @@
-"""Avance del proyecto calculado a partir de las tareas.
+"""Avance del proyecto calculado a partir de las tareas (pesos y regla 0-50-100 en `ponderacion`).
 
-- Cada una de las n etapas del proyecto vale 100 % / n. Su aporte = peso × tareas finalizadas / tareas de la etapa.
-- Una etapa sin tareas aporta su peso completo si ya se pasó y 0 % si es la actual o posterior.
+- Las etapas pesan por sus horas estimadas y las tareas por sus horas asignadas.
 - Un proyecto `Completado` está al 100 %.
 - Avance automático (solo ante cambios en tareas): cuando todas las tareas de la etapa actual
   están finalizadas, el proyecto pasa a la siguiente etapa como `Activo`; en la última etapa
   queda `Completado`. Además, un proyecto `Sin Iniciar` pasa a `Activo` en cuanto una tarea se mueve.
 """
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ciclo_vida import ESTADOS_FINALES, peso_etapa
+from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.enums import EstadoProyecto, EstadoTarea
 from app.models.operacion import EtapaProyecto, Tarea
 from app.models.proyecto import Proyecto
-from app.services import conjunto_service, semaforo_service
+from app.services import conjunto_service, ponderacion, semaforo_service
 
 CIEN = Decimal("100.00")
 
@@ -35,32 +34,21 @@ def sincronizar_etapas(etapas: Iterable[EtapaProyecto], orden_actual: int, estad
 
 
 def calcular_avance(
-    conteos: dict[int, tuple[int, int]], ordenes: Iterable[int], orden_actual: int, estado: EstadoProyecto
+    etapas: Sequence[EtapaProyecto], tareas: Sequence[ponderacion.TareaPeso], orden_actual: int, estado: EstadoProyecto
 ) -> Decimal:
-    """`conteos`: orden de etapa → (tareas, finalizadas). `ordenes`: los de todas las etapas del proyecto."""
     if estado == EstadoProyecto.COMPLETADO:
         return CIEN
-    ordenes = list(ordenes)
-    peso = peso_etapa(len(ordenes))
-    avance = Decimal(0)
-    for orden in ordenes:
-        total, finalizadas = conteos.get(orden, (0, 0))
-        if total:
-            avance += peso * Decimal(finalizadas) / Decimal(total)
-        elif orden < orden_actual:
-            avance += peso
-    return min(avance, CIEN).quantize(Decimal("0.01"))
+    return ponderacion.avance([(e.orden_secuencia, e.horas_estimadas) for e in etapas], tareas, orden_actual)
 
 
-async def conteos_por_etapa(db: AsyncSession, id_proyecto: int) -> dict[int, tuple[int, int]]:
-    finalizada = case((Tarea.estado == EstadoTarea.FINALIZADO.value, 1), else_=0)
+async def tareas_ponderables(db: AsyncSession, ids_proyectos: Iterable[int]) -> list[tuple[int, ponderacion.TareaPeso]]:
+    """(id_proyecto, tarea) de las tareas con etapa de esos proyectos."""
     filas = await db.execute(
-        select(EtapaProyecto.orden_secuencia, func.count(Tarea.id_tarea), func.coalesce(func.sum(finalizada), 0))
-        .join(Tarea, Tarea.id_etapa == EtapaProyecto.id_etapa)
-        .where(EtapaProyecto.id_proyecto == id_proyecto)
-        .group_by(EtapaProyecto.orden_secuencia)
+        select(Tarea.id_proyecto, Tarea.id_tarea, EtapaProyecto.orden_secuencia, Tarea.horas_asignadas, Tarea.estado)
+        .join(EtapaProyecto, EtapaProyecto.id_etapa == Tarea.id_etapa)
+        .where(Tarea.id_proyecto.in_(list(ids_proyectos)))
     )
-    return {orden: (total, int(fin)) for orden, total, fin in filas}
+    return [(p, ponderacion.TareaPeso(i, o, h, e)) for p, i, o, h, e in filas]
 
 
 async def recalcular(db: AsyncSession, proyecto: Proyecto, *, por_tareas: bool) -> None:
@@ -69,12 +57,18 @@ async def recalcular(db: AsyncSession, proyecto: Proyecto, *, por_tareas: bool) 
     `por_tareas=False` se usa en los cambios manuales de ciclo: así regresar a una etapa con todas sus
     tareas finalizadas no hace que el proyecto vuelva a avanzar solo."""
     await db.flush()
+    if proyecto.es_conjunto:  # su avance se consolida de los subproyectos y su etapa la mueve el líder
+        return
     etapas = list(await db.scalars(
         select(EtapaProyecto).where(EtapaProyecto.id_proyecto == proyecto.id_proyecto).order_by(EtapaProyecto.orden_secuencia)
     ))
-    if not etapas:  # conjunto: se consolida a partir de sus subproyectos
+    if not etapas:
         return
-    conteos = await conteos_por_etapa(db, proyecto.id_proyecto)
+    tareas = [t for _, t in await tareas_ponderables(db, [proyecto.id_proyecto])]
+    conteos: dict[int, tuple[int, int]] = {}
+    for t in tareas:
+        total, fin = conteos.get(t.orden_etapa, (0, 0))
+        conteos[t.orden_etapa] = (total + 1, fin + (t.estado == EstadoTarea.FINALIZADO.value))
     estado = EstadoProyecto(proyecto.estado_proyecto)
     orden = next((e.orden_secuencia for e in etapas if e.nombre_etapa == proyecto.etapa_actual), etapas[0].orden_secuencia)
     ordenes = [e.orden_secuencia for e in etapas]
@@ -100,8 +94,8 @@ async def recalcular(db: AsyncSession, proyecto: Proyecto, *, por_tareas: bool) 
 
     proyecto.etapa_actual = next(e.nombre_etapa for e in etapas if e.orden_secuencia == orden)
     proyecto.estado_proyecto = estado.value
-    proyecto.porcentaje_avance = calcular_avance(conteos, ordenes, orden, estado)
+    proyecto.porcentaje_avance = calcular_avance(etapas, tareas, orden, estado)
 
     sincronizar_etapas(etapas, orden, estado)
-    semaforo_service.aplicar(proyecto, etapas)
+    await semaforo_service.evaluar(db, proyecto, etapas)
     await conjunto_service.consolidar_padre_de(db, proyecto)

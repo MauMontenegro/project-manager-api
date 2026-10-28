@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, delete, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -11,13 +11,13 @@ from app.core.security import Actor, exigir
 from app.models.demanda import SolicitudDemanda
 from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.departamento import Etiqueta
-from app.models.enums import DepartamentoProyecto, EstadoDemanda, EstadoProyecto, Semaforo, TipoRecurso
-from app.models.operacion import EtapaProyecto, RegistroRetrabajo, Tarea
+from app.models.enums import AmbitoPlantilla, DepartamentoProyecto, EstadoDemanda, EstadoProyecto, Semaforo, TipoRecurso
+from app.models.operacion import EtapaProyecto, Tarea
 from app.models.organizacion import Area, Empresa, Usuario
 from app.models.proyecto import Proyecto
 from app.models.tablas_uniones import AsignacionRecurso, ProyectoEmpresaImpactada
 from app.services import (
-    auditoria_service, avance_service, conjunto_service, configuracion_service, departamento_service,
+    auditoria_service, avance_service, conjunto_service, configuracion_service, departamento_service, desfase_service,
     equipo_trabajo_service, semaforo_service, tarea_service,
 )
 from app.schemas.proyecto import (
@@ -33,7 +33,6 @@ from app.schemas.proyecto import (
 )
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden modificarlo"
-MSG_CONJUNTO = "Un proyecto conjunto no tiene etapas propias: se gestiona en sus subproyectos"
 CAMPOS_CONSOLIDADOS = {"fecha_inicio", "fecha_tentativa", "fecha_comprometida", "horas_presupuestadas"}
 
 
@@ -74,6 +73,7 @@ async def obtener_proyecto(db: AsyncSession, id_proyecto: int) -> Proyecto:
     if proyecto is None:
         raise NotFoundError(f"Proyecto con id {id_proyecto} no existe")
     proyecto.horas_en_tareas = await tarea_service.horas_en_tareas(db, id_proyecto)
+    await desfase_service.aplicar(db, [proyecto])
     return proyecto
 
 
@@ -121,27 +121,35 @@ def _departamentos(proyecto: Proyecto) -> list[str]:
     return [proyecto.departamento] if proyecto.departamento else []
 
 
-async def _nuevo_proyecto(db: AsyncSession, departamento: DepartamentoProyecto, **campos: Any) -> Proyecto:
-    """Proyecto de un departamento en su primera etapa, con las etapas de la plantilla vigente."""
-    plantilla = await departamento_service.plantilla(db, departamento)
+async def _nuevo_proyecto(
+    db: AsyncSession, departamento: DepartamentoProyecto, id_plantilla: int | None = None, **campos: Any
+) -> Proyecto:
+    """Proyecto de un departamento en su primera etapa, con una copia de las etapas de la plantilla elegida (o la base)."""
     proyecto = Proyecto(
         **campos,
         departamento=departamento.value,
-        etapa_actual=plantilla[0].nombre,
         estado_proyecto=EstadoProyecto.SIN_INICIAR.value,
         porcentaje_avance=Decimal("0.00"),
         horas_presupuestadas_manual=campos.get("horas_presupuestadas") is not None,
     )
+    await _copiar_plantilla(db, proyecto, departamento, id_plantilla)
     await configuracion_service.aplicar_presupuesto(db, proyecto)
+    return proyecto
+
+
+async def _copiar_plantilla(db: AsyncSession, proyecto: Proyecto, ambito: AmbitoPlantilla, id_plantilla: int | None) -> None:
+    """Copia las etapas de la plantilla elegida (o la base del ámbito) y deja el proyecto en la primera."""
+    elegida = await departamento_service.plantilla_para(db, ambito, id_plantilla)
+    proyecto.id_plantilla_proyecto = elegida.id_plantilla_proyecto
+    proyecto.etapa_actual = elegida.etapas[0].nombre
     proyecto.etapas = [
         EtapaProyecto(
             nombre_etapa=e.nombre, orden_secuencia=e.orden, descripcion=e.descripcion,
             estados_permitidos=list(e.estados_permitidos), horas_estimadas=Decimal("0.00"),
             estado_etapa=EstadoProyecto.SIN_INICIAR.value,
         )
-        for e in plantilla
+        for e in elegida.etapas
     ]
-    return proyecto
 
 
 def _datos_subproyecto(padre: Proyecto | ProyectoCreate, sub: SubproyectoIn) -> dict[str, Any]:
@@ -186,20 +194,21 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
 
     departamentos = [s.departamento.value for s in data.subproyectos] if data.es_conjunto else [data.departamento.value]
     etiquetas = await _etiquetas_validas(db, data.etiquetas, departamentos)
-    campos = data.model_dump(exclude={"empresas_impactadas", "subproyectos", "etiquetas", "departamento", "es_conjunto"})
+    campos = data.model_dump(exclude={"empresas_impactadas", "subproyectos", "etiquetas", "departamento", "es_conjunto", "id_plantilla"})
 
     if data.es_conjunto:
         campos.pop("horas_presupuestadas")  # se consolida de los subproyectos
         proyecto = Proyecto(
-            **campos, es_conjunto=True, etapa_actual=None, estado_proyecto=EstadoProyecto.SIN_INICIAR.value,
+            **campos, es_conjunto=True, estado_proyecto=EstadoProyecto.SIN_INICIAR.value,
             porcentaje_avance=Decimal("0.00"), horas_presupuestadas_manual=False,
         )
+        await _copiar_plantilla(db, proyecto, AmbitoPlantilla.GENERAL, data.id_plantilla)
         for sub in data.subproyectos:
-            hijo = await _nuevo_proyecto(db, sub.departamento, **_datos_subproyecto(data, sub))
+            hijo = await _nuevo_proyecto(db, sub.departamento, sub.id_plantilla, **_datos_subproyecto(data, sub))
             hijo.etiquetas = [e for e in etiquetas if e.departamento == sub.departamento]
             hijo.padre = proyecto
     else:
-        proyecto = await _nuevo_proyecto(db, data.departamento, **campos)
+        proyecto = await _nuevo_proyecto(db, data.departamento, data.id_plantilla, **campos)
 
     proyecto.empresas_impactadas = [ProyectoEmpresaImpactada(**e.model_dump()) for e in data.empresas_impactadas]
     proyecto.etiquetas = etiquetas
@@ -268,13 +277,13 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
         if data.empresas_impactadas is None:
             raise BusinessRuleError("empresas_impactadas no puede ser nulo; envía [] para quitarlas todas")
         await _validar_empresas_impactadas(db, data.empresas_impactadas)
-        # Se actualizan en sitio las que siguen (la PK es proyecto + empresa), se agregan las nuevas
+        # Se actualizan en sitio las que siguen (únicas por empresa + área), se agregan las nuevas
         # y delete-orphan borra las que ya no vienen.
-        actuales = {e.id_empresa: e for e in proyecto.empresas_impactadas}
+        actuales = {(e.id_empresa, e.id_area): e for e in proyecto.empresas_impactadas}
         nuevas = []
         for e in data.empresas_impactadas:
-            fila = actuales.get(e.id_empresa) or ProyectoEmpresaImpactada(id_empresa=e.id_empresa)
-            fila.id_area, fila.nivel_impacto, fila.notas_impacto = e.id_area, e.nivel_impacto.value, e.notas_impacto
+            fila = actuales.get((e.id_empresa, e.id_area)) or ProyectoEmpresaImpactada(id_empresa=e.id_empresa, id_area=e.id_area)
+            fila.nivel_impacto, fila.notas_impacto = e.nivel_impacto.value, e.notas_impacto
             nuevas.append(fila)
         proyecto.empresas_impactadas = nuevas
 
@@ -299,8 +308,6 @@ async def _borrar(db: AsyncSession, proyecto: Proyecto) -> None:
         solicitud = await db.get(SolicitudDemanda, proyecto.id_solicitud)
         if solicitud is not None and solicitud.estado_demanda == EstadoDemanda.EN_EJECUCION.value:
             solicitud.estado_demanda = EstadoDemanda.PLANEADO.value
-    # Los retrabajos apuntan a etapas con RESTRICT: se borran antes que la cascada llegue a las etapas.
-    await db.execute(delete(RegistroRetrabajo).where(RegistroRetrabajo.id_proyecto == proyecto.id_proyecto))
     await db.delete(proyecto)
 
 
@@ -338,7 +345,7 @@ async def agregar_subproyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
         raise ConflictError(f"{data.departamento.value} ya participa en este proyecto")
     await _usuario_activo(db, data.lider_id, "Líder")
 
-    hijo = await _nuevo_proyecto(db, data.departamento, **_datos_subproyecto(padre, data))
+    hijo = await _nuevo_proyecto(db, data.departamento, data.id_plantilla, **_datos_subproyecto(padre, data))
     hijo.id_proyecto_padre = padre.id_proyecto
     db.add(hijo)
     await semaforo_service.recalcular(db, hijo)
@@ -380,11 +387,12 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
     - Un proyecto `Completado` o `Cancelado` ya no admite cambios.
     - Se avanza de una etapa a la siguiente; se puede regresar a cualquier etapa anterior (retrabajo).
     - El estatus debe estar entre los permitidos por la etapa destino (al cambiar de etapa, por defecto `Activo`).
-    - `Completado` fija `fecha_real_cierre` y el avance en 100 %."""
+    - `Completado` fija `fecha_real_cierre` y el avance en 100 %.
+    - Un conjunto solo mueve su etapa con las mismas reglas: su estatus se consolida de los subproyectos."""
     proyecto = await obtener_proyecto(db, id_proyecto)
     exigir(actor.gestiona_proyecto(proyecto), MSG_GESTION)
-    if proyecto.es_conjunto:
-        raise BusinessRuleError(MSG_CONJUNTO)
+    if proyecto.es_conjunto and data.estado_proyecto is not None:
+        raise BusinessRuleError("El estatus de un proyecto conjunto se consolida de sus subproyectos: solo cambia su etapa")
     estado_actual = EstadoProyecto(proyecto.estado_proyecto)
     if estado_actual in ESTADOS_FINALES:
         raise BusinessRuleError(f"El proyecto está '{estado_actual.value}' y ya no admite cambios de ciclo")
@@ -398,6 +406,11 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
     if i_destino > i_origen + 1:
         raise BusinessRuleError(f"Solo se puede avanzar a la siguiente etapa: '{nombres[i_origen + 1]}'")
     destino = etapas[i_destino]
+    if proyecto.es_conjunto:
+        proyecto.etapa_actual = destino.nombre_etapa
+        avance_service.sincronizar_etapas(etapas, destino.orden_secuencia, estado_actual)
+        await db.commit()
+        return await obtener_proyecto(db, id_proyecto)
 
     estado = data.estado_proyecto or (estado_actual if i_destino == i_origen else EstadoProyecto.ACTIVO)
     if estado.value not in destino.estados_permitidos:
@@ -490,7 +503,9 @@ async def listar_portafolio(
         select(Proyecto).where(*filtros).options(*_opciones_lectura())
         .order_by(Proyecto.id_proyecto.desc()).limit(limit).offset(offset)
     )
-    return list(result), total or 0
+    items = list(result)
+    await desfase_service.aplicar(db, items)
+    return items, total or 0
 
 
 async def actualizar_etapa(
