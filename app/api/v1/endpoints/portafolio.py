@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import CurrentActor
 from app.schemas.control import (
-    CapacidadDepartamento, RegistroHorasRead, SemanaHoras, SemanaHorasIn, SolicitudIn, SolicitudRead, SolicitudUpdate,
+    CapacidadDepartamento, RegistroHorasRead, ResumenHoras, SemanaHoras, SemanaHorasIn, SolicitudIn, SolicitudRead, SolicitudUpdate,
 )
 from app.services import demanda_service, horas_service
 
@@ -25,6 +25,16 @@ async def semana_horas(
 ):
     """Tareas de la persona en la semana con sus horas registradas por día."""
     return await horas_service.semana(db, actor, id_usuario, semana)
+
+
+@router.get("/horas/resumen", response_model=ResumenHoras)
+async def resumen_horas(
+    db: DbSession, actor: CurrentActor, desde: date, hasta: date,
+    id_usuario: Annotated[int | None, Query(description="Por omisión, quien consulta")] = None,
+):
+    """Lo trabajado en el periodo (máx. 366 días): horas por día y por tarea, tareas finalizadas en él y capacidad
+    prorrateada. La persona, el Gerente de su departamento o el Administrador."""
+    return await horas_service.resumen(db, actor, id_usuario, desde, hasta)
 
 
 @router.put("/horas/semana", response_model=SemanaHoras)

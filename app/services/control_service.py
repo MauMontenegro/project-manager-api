@@ -221,6 +221,8 @@ async def actualizar_cambio(db: AsyncSession, actor: Actor, id_proyecto: int, id
         if campo == "impacto_monto" and not actor.ve_costos:
             raise BusinessRuleError("Solo el Gerente o el Administrador proponen impactos en dinero")
         setattr(cambio, campo, valor.value if hasattr(valor, "value") else valor)
+    auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="edicion",
+                                resumen=f"Editó el cambio propuesto «{cambio.titulo}»")
     await db.commit()
     return _leer_cambio(cambio, actor.ve_costos)
 
@@ -230,6 +232,8 @@ async def eliminar_cambio(db: AsyncSession, actor: Actor, id_proyecto: int, id_c
     cambio = await _cambio(db, id_proyecto, id_cambio)
     if cambio.estado != EstadoCambio.PROPUESTA.value:
         raise BusinessRuleError("Solo se eliminan cambios aún propuestos: los decididos son historia del proyecto")
+    auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="baja",
+                                resumen=f"Retiró el cambio propuesto «{cambio.titulo}»")
     await db.delete(cambio)
     await db.commit()
 

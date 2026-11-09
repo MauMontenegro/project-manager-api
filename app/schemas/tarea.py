@@ -55,10 +55,12 @@ class TareaUpdate(BaseModel):
         default=None, ge=0, max_digits=8, decimal_places=2, description="Solo en tareas Finalizado; null la borra"
     )
     dependencias: list[int] | None = Field(default=None, description="Reemplaza la lista completa")
+    id_empresa: int | None = Field(default=None, description="Solo en soportes; al cambiarla se quita el área si no es suya")
+    id_area: int | None = Field(default=None, description="Solo en soportes; de su empresa")
     motivo_cambio: str | None = Field(
         default=None, max_length=1000, description="Obligatorio si la fecha límite se mueve a una fecha posterior"
     )
-    id_bloqueo_causa: int | None = Field(default=None, description="Bloqueo de la tarea que causó el cambio de fechas")
+    id_bloqueo_causa: int | None = Field(default=None, description="Pausa de la tarea que causó el cambio de fechas")
 
 
 class TareaRelacionada(BaseModel):
@@ -106,8 +108,9 @@ class ReprogramacionRead(BaseModel):
 
 
 class TareaRead(BaseModel):
-    """Tarea de proyecto (campos de proyecto y etapa; etapa opcional si es propia de un conjunto) o de un periodo de una tarea recurrente
-    (`id_recurrente`, `frecuencia`, `periodo`, `etiquetas`); los campos del otro origen van en null."""
+    """Tarea de proyecto (campos de proyecto y etapa; etapa opcional si es propia de un conjunto), de un periodo de una tarea recurrente
+    (`id_recurrente`, `frecuencia`, `periodo`, `etiquetas`) o un soporte (`soporte`, `id_empresa`, `id_area`); los campos de los
+    otros orígenes van en null."""
 
     id_tarea: int
     id_proyecto: int | None
@@ -125,6 +128,13 @@ class TareaRead(BaseModel):
     id_recurrente: int | None = None
     frecuencia: Frecuencia | None = None
     periodo: date | None = None
+    soporte: bool = False
+    """Evento no planeado registrado al ocurrir (operación, sin proyecto ni plantilla)."""
+    id_empresa: int | None = None
+    nombre_empresa: str | None = None
+    """Empresa atendida por el soporte."""
+    id_area: int | None = None
+    nombre_area: str | None = None
     etiquetas: list[EtiquetaRead] = []
     id_usuario: int
     nombre_usuario: str
@@ -161,3 +171,16 @@ class TareaRead(BaseModel):
     """Tiempo hábil total con algún bloqueo (los abiertos, hasta ahora)."""
     bloqueo_abierto: BloqueoActivo | None = None
     periodos_bloqueo: list[PeriodoBloqueo] = []
+
+
+class SoporteCreate(BaseModel):
+    """Un soporte ya atendido (o en atención) con las horas que tomó, registradas en el día en que ocurrió."""
+
+    titulo: str = Field(min_length=1, max_length=200, description="Qué se atendió")
+    descripcion: str | None = None
+    id_usuario: int | None = Field(default=None, description="Quién lo atendió; por defecto quien lo registra")
+    id_empresa: int = Field(description="Empresa atendida (catálogo)")
+    id_area: int | None = Field(default=None, description="Área de esa empresa")
+    fecha: date = Field(description="Día en que ocurrió (hoy o antes)")
+    horas: Decimal = Field(gt=0, le=24, max_digits=8, decimal_places=2, description="Horas dedicadas ese día")
+    resuelto: bool = Field(default=True, description="false: sigue en atención (queda En progreso)")

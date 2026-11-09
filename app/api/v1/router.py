@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends
 
 from app.api.v1.endpoints import (
-    asistente, auth, bloqueos, calendario_google, catalogos, colaboracion, configuracion, contratos, control, departamentos, envios, equipo,
-    equipos_trabajo, hitos, portafolio, proveedores, proyectos, recurrentes, reportes, tareas, usuarios,
+    asistente, auth, bloqueos, calendario_google, calendario_proyectos, catalogos, colaboracion, configuracion, contratos, control, departamentos, documentos, envios, equipo,
+    equipos_trabajo, historial, hitos, portafolio, proveedores, proyectos, recurrentes, reportes, tareas, usuarios,
 )
 from app.core.security import get_actor
 
@@ -16,9 +16,12 @@ api_router.include_router(equipo.router)
 api_router.include_router(equipos_trabajo.router)
 api_router.include_router(proyectos.router)
 api_router.include_router(hitos.router)
+api_router.include_router(historial.router)
+api_router.include_router(documentos.router)
 api_router.include_router(contratos.router)
 api_router.include_router(control.router)
 api_router.include_router(portafolio.router)
+api_router.include_router(calendario_proyectos.router)
 api_router.include_router(proveedores.router)
 api_router.include_router(bloqueos.router)
 api_router.include_router(tareas.router)
@@ -36,3 +39,4 @@ public_router.include_router(auth.publico)
 public_router.include_router(envios.publico)
 public_router.include_router(reportes.publico)
 public_router.include_router(calendario_google.publico)
+public_router.include_router(documentos.publico)

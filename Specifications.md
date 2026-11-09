@@ -31,7 +31,7 @@ El backend debe implementar las siguientes 17 entidades relacionales con sus res
 12. **actualizacion_avance** (`id_actualizacion`, `fecha_registro`, `porcentaje_avance`, `resumen_avance`, `proximo_hito`, `riesgo_detectado`, `id_proyecto`, `id_usuario_registra`)
 13. **compromiso_cliente** (`id_compromiso`, `descripcion_actividad`, `fecha_limite_compromiso`, `fecha_cumplimiento_real`, `estado_compromiso`, `id_proyecto`, `id_area_cliente`)
 14. **realizacion_valor** (`id_valor`, `impacto_estimado`, `impacto_comprometido`, `impacto_aprobado`, `impacto_realizado`, `fecha_validacion`, `id_proyecto`)
-15. **asignacion_recurso** (Junction Table M:N: `id_asignacion`, `id_usuario`, `id_etapa`, `id_proyecto`, `perfil_requerido`, `horas_asignadas`, `porcentaje_utilizacion`)
+15. **asignacion_recurso** (Junction Table M:N: `id_asignacion`, `id_usuario`, `id_proyecto`, `perfil_requerido`)
 16. **proyecto_empresa_impactada** (Junction Table M:N: PK Compuesta [`id_proyecto`, `id_empresa`], `id_area`, `nivel_impacto`, `notas_impacto`)
 17. **proyecto_dependencia** (Junction Table M:N Autorreferenciada: PK Compuesta [`id_proyecto_origen`, `id_proyecto_dependiente`], `tipo_dependencia`, `descripcion_dependencia`)
 

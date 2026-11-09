@@ -9,7 +9,6 @@ from app.core.database import Base
 from app.models.enums import NivelImpacto, in_check
 
 if TYPE_CHECKING:
-    from app.models.operacion import EtapaProyecto
     from app.models.organizacion import Empresa, Usuario
     from app.models.proyecto import Proyecto
 
@@ -17,15 +16,12 @@ if TYPE_CHECKING:
 class AsignacionRecurso(Base):
     __tablename__ = "asignacion_recurso"
     __table_args__ = (
-        UniqueConstraint("id_usuario", "id_etapa", name="uq_asignacion_usuario_etapa"),
+        UniqueConstraint("id_usuario", "id_proyecto", name="uq_asignacion_usuario_proyecto"),
     )
 
     id_asignacion: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     id_usuario: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("usuario.id_usuario", ondelete="RESTRICT", onupdate="CASCADE"), index=True
-    )
-    id_etapa: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("etapa_proyecto.id_etapa", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
     id_proyecto: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), index=True
@@ -33,7 +29,6 @@ class AsignacionRecurso(Base):
     perfil_requerido: Mapped[str] = mapped_column(String(100))
 
     usuario: Mapped[Usuario] = relationship(back_populates="asignaciones")
-    etapa: Mapped[EtapaProyecto] = relationship(back_populates="asignaciones")
     proyecto: Mapped[Proyecto] = relationship(back_populates="asignaciones")
 
 

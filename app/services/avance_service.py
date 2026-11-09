@@ -51,13 +51,38 @@ async def tareas_ponderables(db: AsyncSession, ids_proyectos: Iterable[int]) -> 
     return [(p, ponderacion.TareaPeso(i, o, h, e)) for p, i, o, h, e in filas]
 
 
+def _sincronizar_inicio(proyecto: Proyecto, estado: EstadoProyecto) -> bool:
+    """El inicio real sigue al estatus: se fija al arrancar por cualquier vía (botón, tareas, cambio de ciclo) y se
+    borra si regresa a `Sin Iniciar`. Un proyecto cancelado sin haber arrancado no tiene inicio. Dice si acaba de arrancar."""
+    if estado == EstadoProyecto.SIN_INICIAR:
+        proyecto.fecha_inicio = None
+    elif proyecto.fecha_inicio is None and estado != EstadoProyecto.CANCELADO:
+        proyecto.fecha_inicio = min(date.today(), proyecto.fecha_real_cierre or date.today())
+        return True
+    return False
+
+
+async def _iniciar_hermanos(db: AsyncSession, proyecto: Proyecto) -> None:
+    """Un conjunto arranca completo: si uno de sus subproyectos arranca, también los que seguían sin iniciar."""
+    hermanos = list(await db.scalars(select(Proyecto).where(
+        Proyecto.id_proyecto_padre == proyecto.id_proyecto_padre,
+        Proyecto.id_proyecto != proyecto.id_proyecto,
+        Proyecto.estado_proyecto == EstadoProyecto.SIN_INICIAR.value,
+    )))
+    for h in hermanos:
+        h.estado_proyecto = EstadoProyecto.ACTIVO.value
+    for h in hermanos:
+        await recalcular(db, h, por_tareas=False)
+
+
 async def recalcular(db: AsyncSession, proyecto: Proyecto, *, por_tareas: bool) -> None:
     """Recalcula avance, etapa (si `por_tareas`) y semáforo. No confirma la transacción.
 
     `por_tareas=False` se usa en los cambios manuales de ciclo: así regresar a una etapa con todas sus
     tareas finalizadas no hace que el proyecto vuelva a avanzar solo."""
     await db.flush()
-    if proyecto.es_conjunto:  # su avance se consolida de los subproyectos y su etapa la mueve el líder
+    if proyecto.es_conjunto:  # se consolida de los subproyectos y sus tareas generales; su etapa la mueve el líder
+        await conjunto_service.consolidar(db, proyecto)
         return
     etapas = list(await db.scalars(
         select(EtapaProyecto).where(EtapaProyecto.id_proyecto == proyecto.id_proyecto).order_by(EtapaProyecto.orden_secuencia)
@@ -94,8 +119,11 @@ async def recalcular(db: AsyncSession, proyecto: Proyecto, *, por_tareas: bool) 
 
     proyecto.etapa_actual = next(e.nombre_etapa for e in etapas if e.orden_secuencia == orden)
     proyecto.estado_proyecto = estado.value
+    arranco = _sincronizar_inicio(proyecto, estado)
     proyecto.porcentaje_avance = calcular_avance(etapas, tareas, orden, estado)
 
     sincronizar_etapas(etapas, orden, estado)
     await semaforo_service.evaluar(db, proyecto, etapas)
+    if arranco and proyecto.id_proyecto_padre is not None:
+        await _iniciar_hermanos(db, proyecto)
     await conjunto_service.consolidar_padre_de(db, proyecto)

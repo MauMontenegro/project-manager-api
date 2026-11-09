@@ -86,14 +86,11 @@ class AsignacionPersonaRead(BaseModel):
     id_proyecto: int
     nombre_proyecto: str
     estado_proyecto: EstadoProyecto
-    id_etapa: int
-    nombre_etapa: str
-    estado_etapa: EstadoEtapa
-    fecha_inicio_est: date | None
-    fecha_fin_est: date | None
+    fecha_inicio: date | None
+    fecha_fin: date | None
     perfil_requerido: str
     horas_en_tareas: Decimal
-    """Horas estimadas de sus tareas en esa etapa (todas, incluidas las finalizadas)."""
+    """Horas estimadas de sus tareas en el proyecto (todas, incluidas las finalizadas)."""
     vigente: bool
     costo_estimado: Decimal | None
     """horas_en_tareas × costo por hora; null si quien consulta no ve costos o no hay tarifa."""

@@ -18,7 +18,7 @@ from app.models.enums import EstadoHito, EstadoProyecto, TipoHito
 from app.models.operacion import EtapaProyecto, HitoEntregable, Tarea
 from app.models.proyecto import Proyecto
 from app.schemas.hito import HitoCreate, HitoEstadoIn, HitoRead, HitoUpdate
-from app.services import contrato_service
+from app.services import auditoria_service, contrato_service
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden gestionar sus hitos"
 ABIERTOS = (EstadoHito.PENDIENTE.value, EstadoHito.RECHAZADO.value)
@@ -64,6 +64,13 @@ async def _proyecto(db: AsyncSession, id_proyecto: int) -> Proyecto:
 def _abierto(proyecto: Proyecto) -> None:
     if EstadoProyecto(proyecto.estado_proyecto) in ESTADOS_FINALES:
         raise BusinessRuleError(f"El proyecto está '{proyecto.estado_proyecto}': sus hitos ya no admiten cambios")
+
+
+def _auditar(db: AsyncSession, actor: Actor, hito: HitoEntregable, accion: str, resumen: str, cambios: dict | None = None) -> None:
+    auditoria_service.registrar(
+        db, actor, entidad="hito", id_entidad=hito.id_hito, id_proyecto=hito.id_proyecto, accion=accion, resumen=resumen,
+        cambios=cambios,
+    )
 
 
 def _exigir_fecha(hito: HitoEntregable) -> None:
@@ -115,6 +122,8 @@ async def crear(db: AsyncSession, actor: Actor, id_proyecto: int, data: HitoCrea
         hito.fecha_comprometida = data.fecha_comprometida or etapa.fecha_fin_est
     _exigir_fecha(hito)
     db.add(hito)
+    await db.flush()
+    _auditar(db, actor, hito, "alta", f"Creó el entregable «{hito.nombre_entregable}» ({hito.tipo})")
     await db.commit()
     return _leer(await _obtener(db, id_proyecto, hito.id_hito), date.today())
 
@@ -128,9 +137,13 @@ async def actualizar(db: AsyncSession, actor: Actor, id_proyecto: int, id_hito: 
     for campo in ("tipo", "nombre_entregable"):
         if campo in cambios and cambios[campo] is None:
             raise BusinessRuleError(f"{campo} no puede ser nulo")
+    antes = {c: getattr(hito, c) for c in cambios}
     for campo, valor in cambios.items():
         setattr(hito, campo, valor)
     _exigir_fecha(hito)
+    diff = auditoria_service.diferencias(antes, {c: getattr(hito, c) for c in cambios})
+    if diff:
+        _auditar(db, actor, hito, "edicion", f"Editó el entregable «{hito.nombre_entregable}»: {', '.join(diff)}", diff)
     await db.commit()
     return _leer(await _obtener(db, id_proyecto, id_hito), date.today())
 
@@ -141,6 +154,7 @@ async def eliminar(db: AsyncSession, actor: Actor, id_proyecto: int, id_hito: in
     _abierto(proyecto)
     hito = await _obtener(db, id_proyecto, id_hito)
     await contrato_service.exigir_hitos_sin_pagos(db, [hito.id_hito])
+    _auditar(db, actor, hito, "baja", f"Eliminó el entregable «{hito.nombre_entregable}»")
     await db.delete(hito)
     await db.commit()
 
@@ -177,6 +191,12 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, id_hi
         hito.fecha_entrega_real = None
         hito.comentario_revision = hito.fecha_revision = hito.id_revisado_por = hito.revisado_por_nombre = None
 
+    _auditar(
+        db, actor, hito, "estado",
+        f"Entregable «{hito.nombre_entregable}»: {actual.value} → {nuevo.value}"
+        + (f" · {data.comentario.strip()}" if data.comentario and data.comentario.strip() else ""),
+        {"estado_hito": [actual.value, nuevo.value]},
+    )
     hito.estado_hito = nuevo.value
     await contrato_service._recalcular_costo(db, proyecto)  # un entregable aprobado devenga su pago
     await db.commit()

@@ -79,7 +79,7 @@ async def restablecer_password(id_usuario: int, data: RestablecerPasswordIn, db:
 
 @router.get("/{id_usuario}/asignaciones", response_model=list[AsignacionPersonaRead])
 async def asignaciones_de_persona(id_usuario: int, db: DbSession, actor: CurrentActor):
-    """Asignaciones vigentes e históricas, con proyecto y etapa resueltos."""
+    """Asignaciones vigentes e históricas, con su proyecto resuelto."""
     return await equipo_service.asignaciones_de_persona(db, actor, id_usuario)
 
 

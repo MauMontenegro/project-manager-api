@@ -98,10 +98,15 @@ async def actualizar(db: AsyncSession, actor: Actor, id_proyecto: int, id_riesgo
             raise BusinessRuleError(f"{campo} no puede ser nulo")
     if "estado" in cambios:
         if r.estado == EstadoRiesgo.MATERIALIZADO.value and cambios["estado"] == EstadoRiesgo.ABIERTO.value:
-            raise BusinessRuleError("Un riesgo materializado ya es un bloqueo: gestiónalo desde ahí")
+            raise BusinessRuleError("Un riesgo materializado ya es una pausa: gestiónala desde ahí")
         r.fecha_cierre = calendario.hoy() if cambios["estado"] == EstadoRiesgo.CERRADO.value else None
+    antes = {c: getattr(r, c) for c in cambios}
     for campo, valor in cambios.items():
         setattr(r, campo, valor.value if hasattr(valor, "value") else valor)
+    diff = auditoria_service.diferencias(antes, {c: getattr(r, c) for c in cambios})
+    if diff:
+        auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="edicion", cambios=diff,
+                                    resumen=f"Editó el riesgo «{r.titulo}»: {', '.join(diff)}")
     await db.commit()
     return _leer(r, calendario.hoy())
 
@@ -109,6 +114,8 @@ async def actualizar(db: AsyncSession, actor: Actor, id_proyecto: int, id_riesgo
 async def eliminar(db: AsyncSession, actor: Actor, id_proyecto: int, id_riesgo: int) -> None:
     await _proyecto(db, actor, id_proyecto, gestion=True)
     r = await _riesgo(db, id_proyecto, id_riesgo)
+    auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="baja",
+                                resumen=f"Eliminó el riesgo «{r.titulo}»")
     await db.delete(r)
     await db.commit()
 
@@ -128,12 +135,12 @@ async def materializar(db: AsyncSession, actor: Actor, id_proyecto: int, id_ries
                              descripcion=descripcion)
     else:
         if proyecto.es_conjunto:
-            raise BusinessRuleError("En un proyecto conjunto indica la tarea que se bloquea")
+            raise BusinessRuleError("En un proyecto conjunto indica la tarea que se pausa")
         etapa = await db.scalar(select(EtapaProyecto).where(
             EtapaProyecto.id_proyecto == id_proyecto, EtapaProyecto.nombre_etapa == proyecto.etapa_actual
         ))
         if etapa is None:
-            raise BusinessRuleError("El proyecto no tiene etapa actual: indica la tarea que se bloquea")
+            raise BusinessRuleError("El proyecto no tiene etapa actual: indica la tarea que se pausa")
         alta = BloqueoCreate(id_proyecto=id_proyecto, id_etapa=etapa.id_etapa, causa_raiz=data.causa_raiz,
                              responsable_origen=data.responsable_origen, descripcion=descripcion)
     bloqueo = await bloqueo_service.registrar_bloqueo(db, actor, alta)

@@ -44,9 +44,9 @@ def horas_laborales(config: ConfiguracionLaboral, desde: date, hasta: date) -> t
 
 
 def presupuesto_calculado(config: ConfiguracionLaboral, proyecto: Proyecto) -> Decimal | None:
-    if proyecto.fecha_inicio is None or proyecto.fecha_fin is None or proyecto.fecha_fin < proyecto.fecha_inicio:
+    if proyecto.fecha_fin is None or proyecto.fecha_fin < proyecto.fecha_registro:
         return None
-    return horas_laborales(config, proyecto.fecha_inicio, proyecto.fecha_fin)[0]
+    return horas_laborales(config, proyecto.fecha_registro, proyecto.fecha_fin)[0]
 
 
 async def aplicar_presupuesto(db: AsyncSession, proyecto: Proyecto) -> None:

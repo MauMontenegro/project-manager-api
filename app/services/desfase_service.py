@@ -5,6 +5,8 @@
   (`plan_fijado` falso), la última tarea del plan actual: es provisional y se mueve con las tareas.
 - Fin actual (`fecha_fin_esperada`): el cierre real si ya cerró; si no, el fin proyectado por la ruta crítica (atrasos,
   bloqueos y dependencias), nunca antes de hoy.
+- Inicio de las tareas (`fecha_inicio_tareas`): cuándo empieza la primera tarea (en un conjunto, la primera de toda su
+  familia). Sin tareas, nulo: el cronograma usa entonces la fecha de inicio del proyecto.
 - `desfase_dias` = fin actual − plan inicial (positivo: tarde; negativo: ventaja). `desfase_aprobado_dias`: lo que ya se
   aceptó con cambios aprobados (comprometida actual − comprometida de la línea base v1).
 """
@@ -29,7 +31,7 @@ def _fin_de_tareas(base: LineaBaseProyecto, id_proyecto: int, familia: bool) -> 
 
 
 async def aplicar(db: AsyncSession, proyectos: Iterable[Proyecto]) -> None:
-    """Agrega `fecha_plan_inicial`, `plan_fijado`, `fecha_fin_esperada`, `desfase_dias` y `desfase_aprobado_dias` a
+    """Agrega `fecha_inicio_tareas`, `fecha_plan_inicial`, `plan_fijado`, `fecha_fin_esperada`, `desfase_dias` y `desfase_aprobado_dias` a
     cada proyecto (y a los subproyectos de un conjunto, si están cargados)."""
     todos: list[Proyecto] = []
     for p in proyectos:
@@ -46,6 +48,10 @@ async def aplicar(db: AsyncSession, proyectos: Iterable[Proyecto]) -> None:
     ultima_tarea = dict((await db.execute(
         select(Tarea.id_proyecto, func.max(Tarea.fecha_fin)).where(Tarea.id_proyecto.in_(sin_base)).group_by(Tarea.id_proyecto)
     )).all()) if sin_base else {}
+    primera_tarea = dict((await db.execute(
+        select(Tarea.id_proyecto, func.min(Tarea.fecha_inicio))
+        .where(Tarea.id_proyecto.in_([p.id_proyecto for p in todos])).group_by(Tarea.id_proyecto)
+    )).all())
     config = await configuracion_service.obtener(db)
     hoy = calendario.hoy()
     por_id = {p.id_proyecto: p for p in todos}
@@ -71,6 +77,11 @@ async def aplicar(db: AsyncSession, proyectos: Iterable[Proyecto]) -> None:
         base = propia or del_conjunto
         dueno = p if propia is not None else por_id.get(p.id_proyecto_padre, p)
         actual = dueno.fecha_comprometida or dueno.fecha_tentativa
+        p.fecha_inicio_tareas = primera_tarea.get(p.id_proyecto)
+        if p.es_conjunto and "subproyectos" in p.__dict__:  # un conjunto empieza con la primera tarea de su familia
+            p.fecha_inicio_tareas = min(
+                (d for d in [p.fecha_inicio_tareas, *(primera_tarea.get(h.id_proyecto) for h in p.subproyectos)] if d), default=None
+            )
         p.fecha_plan_inicial, p.plan_fijado, p.fecha_fin_esperada = plan, fijado, fin
         p.desfase_dias = calendario.dias_habiles_entre(config, plan, fin) if plan and fin else None
         p.desfase_aprobado_dias = (

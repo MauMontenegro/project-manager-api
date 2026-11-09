@@ -27,7 +27,7 @@ from app.models.enums import (
 )
 from app.models.equipo_trabajo import EquipoTrabajo, equipo_trabajo_miembro
 from app.models.operacion import BloqueoInterrupcion, Tarea
-from app.models.organizacion import Usuario
+from app.models.organizacion import Empresa, Usuario
 from app.models.proyecto import Proyecto
 from app.schemas.reporte import (
     AlcanceReporte, CatalogoReporte, ConsultaReporte, DimensionInfo, FilaReporte, FuenteInfo, MedidaInfo, ResultadoReporte,
@@ -176,7 +176,7 @@ async def _proyectos(db: AsyncSession, ctx: Contexto) -> list[dict[str, Any]]:
             "departamento": p.departamento or SIN_DEPARTAMENTO, "estado": p.estado_proyecto, "semaforo": p.semaforo,
             "semaforo_costo": p.semaforo_costo or "Sin medir",
             "situacion": "Abierto" if abierto else "Cerrado", "etapa": p.etapa_actual or "Sin etapa", "lider": lider,
-            "equipo_trabajo": equipo or "Sin línea de negocio", "proyecto": p.nombre_proyecto, "mes_fin": _mes(p.fecha_fin),
+            "equipo_trabajo": equipo or "Sin equipo de trabajo", "proyecto": p.nombre_proyecto, "mes_fin": _mes(p.fecha_fin),
             "abierto": abierto, "en_riesgo": abierto and p.semaforo != Semaforo.VERDE.value,
             "atrasado": abierto and p.fecha_fin is not None and p.fecha_fin < ctx.hoy,
             "costo_en_riesgo": abierto and p.semaforo_costo in (Semaforo.AMARILLO.value, Semaforo.ROJO.value),
@@ -194,21 +194,25 @@ async def _proyectos(db: AsyncSession, ctx: Contexto) -> list[dict[str, Any]]:
 async def _tareas(db: AsyncSession, ctx: Contexto) -> list[dict[str, Any]]:
     config = await configuracion_service.obtener(db)
     stmt = (
-        select(Tarea, Proyecto.departamento, Proyecto.nombre_proyecto, Proyecto.id_equipo_trabajo, Usuario.nombre, Usuario.departamento)
+        select(
+            Tarea, Proyecto.departamento, Proyecto.nombre_proyecto, Proyecto.id_equipo_trabajo, Usuario.nombre, Usuario.departamento,
+            Empresa.nombre_empresa,
+        )
         .outerjoin(Proyecto, Proyecto.id_proyecto == Tarea.id_proyecto)
+        .outerjoin(Empresa, Empresa.id_empresa == Tarea.id_empresa)
         .join(Usuario, Usuario.id_usuario == Tarea.id_usuario)
     )
-    # Las de proyecto, por el departamento del proyecto; las recurrentes (operación), por el de la persona.
+    # Las de proyecto, por el departamento del proyecto; las de operación (recurrentes y soportes), por el de la persona.
     if ctx.departamento:
         stmt = stmt.where(or_(
             Proyecto.departamento == ctx.departamento,
-            and_(Tarea.id_recurrente.is_not(None), Usuario.departamento == ctx.departamento),
+            and_(Tarea.id_proyecto.is_(None), Usuario.departamento == ctx.departamento),
         ))
     if ctx.id_equipo_trabajo:
         miembros = await _miembros(db, ctx.id_equipo_trabajo)
         stmt = stmt.where(or_(
             Proyecto.id_equipo_trabajo == ctx.id_equipo_trabajo,
-            and_(Tarea.id_recurrente.is_not(None), Tarea.id_usuario.in_(miembros)),
+            and_(Tarea.id_proyecto.is_(None), Tarea.id_usuario.in_(miembros)),
         ))
     if ctx.desde:
         stmt = stmt.where(Tarea.fecha_fin >= ctx.desde)
@@ -216,8 +220,8 @@ async def _tareas(db: AsyncSession, ctx: Contexto) -> list[dict[str, Any]]:
         stmt = stmt.where(Tarea.fecha_inicio <= ctx.hasta)
 
     filas = []
-    for t, depto_proyecto, proyecto, _, persona, depto_persona in await db.execute(stmt):
-        operacion = t.id_recurrente is not None
+    for t, depto_proyecto, proyecto, _, persona, depto_persona, empresa in await db.execute(stmt):
+        operacion = t.id_proyecto is None
         finalizada = t.estado == EstadoTarea.FINALIZADO.value
         vencida = not finalizada and t.fecha_fin < ctx.hoy
         atraso = 0 if operacion else max(0, bloqueo_service.desfase(config, t, ctx.hoy))
@@ -226,8 +230,9 @@ async def _tareas(db: AsyncSession, ctx: Contexto) -> list[dict[str, Any]]:
         con_reales = finalizada and t.horas_reales is not None
         filas.append({
             "departamento": (depto_persona if operacion else depto_proyecto) or SIN_DEPARTAMENTO,
-            "tipo": "Operación" if operacion else "Proyecto", "estado": t.estado, "persona": persona,
-            "proyecto": "Operación" if operacion else proyecto,
+            "tipo": "Soporte" if t.soporte else "Operación" if operacion else "Proyecto", "estado": t.estado, "persona": persona,
+            "empresa": empresa or "Sin empresa",
+            "proyecto": "Soporte" if t.soporte else "Operación" if operacion else proyecto,
             "situacion": "Finalizada" if finalizada else "Vencida" if vencida else "En plazo",
             "mes_fin": _mes(t.fecha_fin), "semana_fin": _semana(t.fecha_fin),
             "abierta": not finalizada, "finalizada": finalizada, "vencida": vencida, "a_tiempo": a_tiempo,
@@ -337,7 +342,7 @@ FUENTES: dict[str, Fuente] = {f.id: f for f in (
             Dimension("situacion", "Abierto / cerrado", ("Abierto", "Cerrado")),
             Dimension("etapa", "Etapa actual"),
             Dimension("lider", "Líder"),
-            Dimension("equipo_trabajo", "Línea de negocio"),
+            Dimension("equipo_trabajo", "Equipo de trabajo"),
             Dimension("proyecto", "Proyecto"),
             Dimension("mes_fin", "Mes de compromiso", temporal="mes"),
         ),
@@ -356,20 +361,21 @@ FUENTES: dict[str, Fuente] = {f.id: f for f in (
             Medida("horas_reales", "Horas reales", "h", "suma", campo="horas_reales"),
             Medida("consumo_presupuesto", "Consumo del presupuesto", "%", "razon", campo="reales_con_presupuesto", base="presupuesto",
                    descripcion="Horas reales / presupuestadas, entre los proyectos con presupuesto"),
-            Medida("bloqueos_abiertos", "Bloqueos abiertos", "n", "suma", campo="bloqueos_abiertos"),
+            Medida("bloqueos_abiertos", "Pausas abiertas", "n", "suma", campo="bloqueos_abiertos"),
         ),
     ),
     Fuente(
         id="tareas", etiqueta="Tareas", cargar=_tareas,
-        descripcion="Tareas de proyecto y de operación (recurrentes). Las de operación cuentan en el departamento de la persona.",
+        descripcion="Tareas de proyecto, de operación (recurrentes) y soportes. Las de operación y los soportes cuentan en el departamento de la persona.",
         periodo="Tareas cuyo rango de fechas se cruza con el periodo",
         dimensiones=(
             Dimension("departamento", "Departamento", DEPARTAMENTOS_PERSONA),
-            Dimension("tipo", "Proyecto / operación", ("Proyecto", "Operación")),
+            Dimension("tipo", "Tipo de trabajo", ("Proyecto", "Operación", "Soporte")),
             Dimension("estado", "Estado", _valores(EstadoTarea)),
             Dimension("situacion", "Situación", ("En plazo", "Vencida", "Finalizada")),
             Dimension("persona", "Persona"),
             Dimension("proyecto", "Proyecto"),
+            Dimension("empresa", "Empresa atendida (soportes)"),
             Dimension("mes_fin", "Mes de fecha límite", temporal="mes"),
             Dimension("semana_fin", "Semana de fecha límite", temporal="semana"),
         ),
@@ -394,27 +400,27 @@ FUENTES: dict[str, Fuente] = {f.id: f for f in (
         ),
     ),
     Fuente(
-        id="bloqueos", etiqueta="Bloqueos", cargar=_bloqueos,
-        descripcion="Bloqueos e interrupciones de tareas y etapas, con su tiempo en días hábiles.",
-        periodo="Bloqueos vigentes en algún momento del periodo",
+        id="bloqueos", etiqueta="Pausas", cargar=_bloqueos,
+        descripcion="Pausas de tareas y etapas, con su tiempo en días hábiles.",
+        periodo="Pausas vigentes en algún momento del periodo",
         dimensiones=(
             Dimension("departamento", "Departamento", DEPARTAMENTOS),
             Dimension("causa", "Causa raíz", _valores(CausaRaiz)),
             Dimension("origen", "Responsable de origen", _valores(ResponsableOrigen)),
-            Dimension("estado", "Abierto / cerrado", ("Abierto", "Cerrado")),
+            Dimension("estado", "Abierta / cerrada", ("Abierto", "Cerrado")),
             Dimension("tipo", "Manual / automático", ("Manual", "Automático")),
             Dimension("proyecto", "Proyecto"),
             Dimension("persona", "Persona"),
             Dimension("mes_inicio", "Mes de inicio", temporal="mes"),
         ),
         medidas=(
-            Medida("bloqueos", "Bloqueos", "n", "conteo"),
-            Medida("abiertos", "Abiertos", "n", "conteo", condicion="abierto"),
+            Medida("bloqueos", "Pausas", "n", "conteo"),
+            Medida("abiertos", "Abiertas", "n", "conteo", condicion="abierto"),
             Medida("compromisos_vencidos", "Compromisos vencidos", "n", "conteo", condicion="compromiso_vencido",
-                   descripcion="Abiertos con la fecha de compromiso pasada"),
-            Medida("dias", "Días bloqueados", "d", "suma", campo="dias", descripcion="Suma por bloqueo; los abiertos, hasta hoy"),
-            Medida("dias_promedio", "Días promedio por bloqueo", "d", "promedio", campo="dias"),
-            Medida("horas", "Horas bloqueadas", "h", "suma", campo="horas"),
+                   descripcion="Abiertas con la fecha de compromiso pasada"),
+            Medida("dias", "Días en pausa", "d", "suma", campo="dias", descripcion="Suma por pausa; las abiertas, hasta hoy"),
+            Medida("dias_promedio", "Días promedio por pausa", "d", "promedio", campo="dias"),
+            Medida("horas", "Horas en pausa", "h", "suma", campo="horas"),
         ),
     ),
     Fuente(

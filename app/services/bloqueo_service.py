@@ -31,7 +31,7 @@ from app.schemas.bloqueo import (
 )
 from app.services import auditoria_service, calendario, configuracion_service, conjunto_service, visibilidad
 
-MSG_GESTION = "Solo la persona asignada a la tarea o quien gestiona el proyecto puede registrar y cerrar sus bloqueos"
+MSG_GESTION = "Solo la persona asignada a la tarea o quien gestiona el proyecto puede registrar y cerrar sus pausas"
 MSG_AUTOMATICO = "Es una espera por dependencias: el sistema lo cierra cuando terminan las tareas de las que depende"
 SISTEMA = Actor(id_usuario=None, nombre="Sistema", correo=None, rol=RolSistema.ADMINISTRADOR, departamento=None)
 CERO = Decimal("0.00")
@@ -92,7 +92,7 @@ def _leer(fila, config: ConfiguracionLaboral, ahora: datetime) -> BloqueoRead:
 async def _bloqueo(db: AsyncSession, id_bloqueo: int) -> BloqueoInterrupcion:
     bloqueo = await db.get(BloqueoInterrupcion, id_bloqueo)
     if bloqueo is None:
-        raise NotFoundError(f"Bloqueo con id {id_bloqueo} no existe")
+        raise NotFoundError(f"Pausa con id {id_bloqueo} no existe")
     return bloqueo
 
 
@@ -102,7 +102,7 @@ async def obtener_bloqueo(db: AsyncSession, id_bloqueo: int, actor: Actor | None
         _consulta().where(BloqueoInterrupcion.id_bloqueo == id_bloqueo).execution_options(populate_existing=True)
     )).first()
     if fila is None or (actor is not None and not await visibilidad.puede_ver(db, actor, fila[0].id_proyecto)):
-        raise NotFoundError(f"Bloqueo con id {id_bloqueo} no existe")
+        raise NotFoundError(f"Pausa con id {id_bloqueo} no existe")
     return _leer(fila, await configuracion_service.obtener(db), calendario.ahora())
 
 
@@ -184,7 +184,7 @@ def _auditar(db: AsyncSession, actor: Actor, b: BloqueoInterrupcion, tarea: Tare
     """En la bitácora de la tarea (así aparece en su línea de tiempo) o, sin tarea, en la del proyecto."""
     if tarea is not None:
         auditoria_service.registrar(
-            db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion=accion, resumen=resumen,
+            db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_proyecto=tarea.id_proyecto, id_usuario_afectado=tarea.id_usuario, accion=accion, resumen=resumen,
         )
     else:
         auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=b.id_proyecto, accion=accion, resumen=resumen)
@@ -208,7 +208,7 @@ async def registrar_bloqueo(db: AsyncSession, actor: Actor, data: BloqueoCreate)
         if tarea is None:
             raise NotFoundError(f"Tarea con id {data.id_tarea} no existe")
         if tarea.id_proyecto is None:
-            raise BusinessRuleError("Las tareas recurrentes no registran bloqueos")
+            raise BusinessRuleError("Las tareas recurrentes no registran pausas")
         if tarea.estado == EstadoTarea.FINALIZADO.value:
             raise BusinessRuleError(f"«{tarea.titulo}» ya está finalizada")
         id_proyecto, id_etapa = tarea.id_proyecto, tarea.id_etapa
@@ -222,12 +222,12 @@ async def registrar_bloqueo(db: AsyncSession, actor: Actor, data: BloqueoCreate)
         raise NotFoundError(f"Proyecto con id {id_proyecto} no existe")
     exigir(_puede(actor, proyecto, tarea), MSG_GESTION)
     if EstadoProyecto(proyecto.estado_proyecto) in ESTADOS_FINALES:
-        raise BusinessRuleError(f"El proyecto está '{proyecto.estado_proyecto}': ya no registra bloqueos")
+        raise BusinessRuleError(f"El proyecto está '{proyecto.estado_proyecto}': ya no registra pausas")
 
     ahora = calendario.ahora()
     inicio = data.fecha_inicio_bloqueo or ahora
     if inicio > ahora + timedelta(minutes=5):
-        raise BusinessRuleError("Un bloqueo no puede iniciar en el futuro")
+        raise BusinessRuleError("Una pausa no puede iniciar en el futuro")
     b = BloqueoInterrupcion(
         id_proyecto=id_proyecto, id_etapa=id_etapa, id_tarea=data.id_tarea, causa_raiz=data.causa_raiz.value,
         responsable_origen=data.responsable_origen.value, descripcion=data.descripcion or None,
@@ -241,8 +241,8 @@ async def registrar_bloqueo(db: AsyncSession, actor: Actor, data: BloqueoCreate)
     await db.flush()
     _auditar(
         db, actor, b, tarea, "bloqueo",
-        f"Reportó un bloqueo: {b.causa_raiz} (origen {b.responsable_origen})" + (f" · {b.descripcion}" if b.descripcion else "")
-        + (f" · resuelto, {_texto_tiempo(b)}" if b.fecha_fin_bloqueo else ""),
+        f"Reportó una pausa: {b.causa_raiz} (origen {b.responsable_origen})" + (f" · {b.descripcion}" if b.descripcion else "")
+        + (f" · cerrada, {_texto_tiempo(b)}" if b.fecha_fin_bloqueo else ""),
     )
     await db.commit()
     return await obtener_bloqueo(db, b.id_bloqueo)
@@ -255,16 +255,16 @@ async def cerrar_bloqueo(db: AsyncSession, actor: Actor, id_bloqueo: int, data: 
     proyecto, tarea = await _contexto(db, b)
     exigir(_puede(actor, proyecto, tarea), MSG_GESTION)
     if b.fecha_fin_bloqueo is not None:
-        raise BusinessRuleError("El bloqueo ya está resuelto")
+        raise BusinessRuleError("La pausa ya está cerrada")
     fin = data.fecha_fin_bloqueo or calendario.ahora()
     if fin < b.fecha_inicio_bloqueo:
-        raise BusinessRuleError("La resolución no puede ser anterior al inicio del bloqueo")
+        raise BusinessRuleError("El cierre no puede ser anterior al inicio de la pausa")
     b.fecha_fin_bloqueo = fin
     b.nota_resolucion = data.nota_resolucion or b.nota_resolucion
     _medir(await configuracion_service.obtener(db), b)
     _auditar(
         db, actor, b, tarea, "desbloqueo",
-        f"Resolvió el bloqueo «{b.causa_raiz}» tras {_texto_tiempo(b)}" + (f" · {b.nota_resolucion}" if b.nota_resolucion else ""),
+        f"Cerró la pausa «{b.causa_raiz}» tras {_texto_tiempo(b)}" + (f" · {b.nota_resolucion}" if b.nota_resolucion else ""),
     )
     await db.commit()
     return await obtener_bloqueo(db, id_bloqueo)
@@ -285,9 +285,9 @@ async def actualizar_bloqueo(db: AsyncSession, actor: Actor, id_bloqueo: int, da
     for campo, valor in cambios.items():
         setattr(b, campo, valor.value if isinstance(valor, (CausaRaiz, ResponsableOrigen)) else valor)
     if b.fecha_fin_bloqueo is not None and b.fecha_fin_bloqueo < b.fecha_inicio_bloqueo:
-        raise BusinessRuleError("La resolución no puede ser anterior al inicio del bloqueo")
+        raise BusinessRuleError("El cierre no puede ser anterior al inicio de la pausa")
     _medir(await configuracion_service.obtener(db), b)
-    _auditar(db, actor, b, tarea, "edicion", f"Editó el bloqueo «{b.causa_raiz}» ({', '.join(cambios) or 'sin cambios'})")
+    _auditar(db, actor, b, tarea, "edicion", f"Editó la pausa «{b.causa_raiz}» ({', '.join(cambios) or 'sin cambios'})")
     await db.commit()
     return await obtener_bloqueo(db, id_bloqueo)
 
@@ -298,8 +298,8 @@ async def eliminar_bloqueo(db: AsyncSession, actor: Actor, id_bloqueo: int) -> N
     if b.automatico:
         raise BusinessRuleError(MSG_AUTOMATICO)
     proyecto, tarea = await _contexto(db, b)
-    exigir(actor.gestiona_proyecto(proyecto), "Solo quien gestiona el proyecto puede eliminar bloqueos")
-    _auditar(db, actor, b, tarea, "baja", f"Eliminó el bloqueo «{b.causa_raiz}» del {calendario.fecha_local(b.fecha_inicio_bloqueo):%d/%m/%Y}")
+    exigir(actor.gestiona_proyecto(proyecto), "Solo quien gestiona el proyecto puede eliminar pausas")
+    _auditar(db, actor, b, tarea, "baja", f"Eliminó la pausa «{b.causa_raiz}» del {calendario.fecha_local(b.fecha_inicio_bloqueo):%d/%m/%Y}")
     await db.delete(b)
     await db.commit()
 
@@ -353,8 +353,8 @@ async def sincronizar_dependencias(db: AsyncSession) -> bool:
             automatico=True, fecha_inicio_bloqueo=min(inicio, ahora), reportado_por_nombre=SISTEMA.nombre,
         ))
         auditoria_service.registrar(
-            db, SISTEMA, entidad="tarea", id_entidad=t.id_tarea, id_usuario_afectado=t.id_usuario, accion="bloqueo",
-            resumen=f"Bloqueada automáticamente: llegó su fecha de inicio y espera a {_lista(faltan)}",
+            db, SISTEMA, entidad="tarea", id_entidad=t.id_tarea, id_proyecto=t.id_proyecto, id_usuario_afectado=t.id_usuario, accion="bloqueo",
+            resumen=f"Pausada automáticamente: llegó su fecha de inicio y espera a {_lista(faltan)}",
         )
         cambio = True
 
@@ -368,9 +368,9 @@ async def sincronizar_dependencias(db: AsyncSession) -> bool:
             _medir(config, b)
             if tarea is not None:
                 auditoria_service.registrar(
-                    db, SISTEMA, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion="desbloqueo",
+                    db, SISTEMA, entidad="tarea", id_entidad=tarea.id_tarea, id_proyecto=tarea.id_proyecto, id_usuario_afectado=tarea.id_usuario, accion="desbloqueo",
                     resumen=("Se liberó: terminaron sus dependencias" if todas else "Ya no espera dependencias")
-                    + f" · estuvo bloqueada {_texto_tiempo(b)}",
+                    + f" · estuvo en pausa {_texto_tiempo(b)}",
                 )
         cambio = True
     if cambio:

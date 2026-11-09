@@ -89,13 +89,13 @@ Con `AUTH_ENABLED=false`, la sesión actúa como la persona `LOCAL_ID_USUARIO` *
 - Cualquiera: los que lidera, en los que está asignado o tiene alguna tarea.
 - Un proyecto conjunto se ve entero: quien ve una parte (el conjunto o un subproyecto) ve el conjunto y todos sus subproyectos.
 
-Aplica a `GET /proyectos` (portafolio), `/proyectos/{id}` y sus etapas, asignaciones, involucrados y tareas; `/tareas/{id}`, su actividad, involucrados, reprogramaciones y comentarios; `/bloqueos`, `/bloqueos/resumen` y `/bloqueos/{id}`; `/usuarios/{id}/asignaciones`, y `GET /tareas?id_usuario=` de otra persona (sus recurrentes y las de proyectos visibles). Lo que no se puede ver responde **`404`**, como si no existiera. Sin cambios: el directorio de personas, la capacidad y los conteos de los equipos de trabajo.
+Aplica a `GET /proyectos` (portafolio), `/proyectos/{id}` y sus etapas, asignaciones, involucrados y tareas; `/tareas/{id}`, su actividad, involucrados, reprogramaciones y comentarios; `/bloqueos`, `/bloqueos/resumen` y `/bloqueos/{id}`; `/usuarios/{id}/asignaciones` (salvo `GET /proyectos/{id}/asignaciones/candidatos/{id_usuario}/proyectos`, para quien asigna), y `GET /tareas?id_usuario=` de otra persona (sus recurrentes y las de proyectos visibles). Lo que no se puede ver responde **`404`**, como si no existiera. Sin cambios: el directorio de personas, la capacidad y los conteos de los equipos de trabajo.
 
 | Rol | Puede |
 | :--- | :--- |
 | `Administrador` | Todo: cualquier departamento, otorgar cualquier rol, configuración, catálogos, eliminar proyectos y empresas, ver costos y bitácora global. |
-| `Gerente` | Gestionar personas y ausencias de **su** departamento (y darles rol `Usuario` o `Líder`), sus proyectos, etapas y etiquetas; crear proyectos en su departamento y conjuntos; catálogos, costos y bitácora global. |
-| `Líder` | Crear proyectos en **su** departamento y gestionar los que lidera (editar, ciclo, tareas, asignaciones). No crea conjuntos ni gestiona personas o configuración. No ve `costo_hora`. |
+| `Gerente` | Gestionar personas y ausencias de **su** departamento (y darles rol `Usuario` o `Líder`), sus proyectos, etapas y etiquetas; evaluar y aprobar solicitudes de cualquier departamento (crea proyectos y conjuntos); catálogos, costos y bitácora global. |
+| `Líder` | Gestionar los proyectos que lidera (editar, ciclo, tareas, asignaciones). No aprueba solicitudes ni gestiona personas o configuración. No ve `costo_hora`. |
 | `Usuario` | Consultar; trabajar **sus** tareas (moverlas, horas reales, comentarios), sus tareas recurrentes y ausencias; gestionar proyectos solo si lidera alguno. No ve `costo_hora` (viene `null`). |
 
 Errores: `401` sin token, token inválido o expirado; `403` cuenta no registrada en el Equipo o acción fuera de su alcance.
@@ -137,8 +137,8 @@ Empresa/Área/Usuario ─ SolicitudDemanda 1─1 Proyecto ◄── lider_id (Us
         ┌───────────────┬───────────────────┼───────────────────┐
    Empresas impactadas  Etapas (1─M)   Bloqueos (1─M)   [aún sin API: business case, evaluación
    (M:N, con nivel)       │                 │            financiera, hitos, retrabajo, avances,
-                    Asignaciones         (por etapa)     compromisos, valor, dependencias]
-                    (Usuario ↔ Etapa)
+                                         (por etapa)     compromisos, valor, dependencias]
+   Asignaciones (Usuario ↔ Proyecto)
 ```
 
 Orden de creación obligatorio (por FKs): **Empresa → Área → Usuario → Proyecto (crea sus 5 etapas) → Asignación / Bloqueo**.
@@ -161,16 +161,16 @@ Orden de creación obligatorio (por FKs): **Empresa → Área → Usuario → Pr
    - Se avanza solo a la **siguiente** etapa; se puede **regresar** a cualquier anterior (retrabajo).
    - El estatus debe estar entre los permitidos por la etapa. Al cambiar de etapa sin indicar estatus se usa `Activo`.
    - **Avance**: cada etapa aporta 20 % × tareas `Finalizado` / tareas de la etapa. Una etapa sin tareas aporta su 20 % si ya se pasó y 0 % si es la actual o posterior. Un proyecto `Completado` está al 100 %. El avance no se envía nunca.
-   - **Avance automático**: al finalizar la última tarea pendiente de la etapa actual, el proyecto pasa solo a la siguiente etapa como `Activo` (en la etapa 5 queda `Completado`). Un proyecto `Sin Iniciar` pasa a `Activo` en cuanto una de sus tareas sale de `Pendiente`. Los cambios manuales de ciclo no disparan este avance (así se puede regresar a una etapa ya terminada).
+   - **Avance automático**: al finalizar la última tarea pendiente de la etapa actual, el proyecto pasa solo a la siguiente etapa como `Activo` (en la etapa 5 queda `Completado`). Un proyecto `Sin Iniciar` pasa a `Activo` en cuanto quien lo gestiona saca una de sus tareas de `Pendiente`. Los cambios manuales de ciclo no disparan este avance (así se puede regresar a una etapa ya terminada).
    - `Completado` fija `fecha_real_cierre` (la enviada o, por defecto, hoy). `Completado` y `Cancelado` son definitivos: tampoco admiten cambios en sus tareas.
    - Las etapas anteriores a la actual quedan `Completado`; la actual toma el estatus del proyecto; las posteriores, `Sin Iniciar`.
 
    Etapa y estatus **no** se editan con `PATCH /proyectos/{id}`; solo con `PATCH /proyectos/{id}/estado` (o solos, por las tareas).
 2. **Líder activo.** `lider_id` debe ser un usuario existente y `activo = true`.
-3. **Solicitud única.** Una solicitud de demanda solo puede originar un proyecto; al crearlo, la solicitud pasa a `En Ejecución`.
+3. **Solicitud obligatoria y única.** Todo proyecto nace de aprobar una solicitud, que solo puede originar uno; al crearlo, la solicitud pasa a `En Ejecución`.
 4. **Empresas impactadas.** Una empresa puede impactarse en varias de sus áreas (una entrada por área, cada una con su nivel y notas); no se puede repetir la misma empresa + área en un proyecto. Empresas y áreas deben existir y cada área pertenecer a su empresa.
 5. **Etapas.** Son siempre las cinco macro-etapas (orden 1–5); no se crean ni se borran. Solo se planifican horas y fechas.
-6. **Asignaciones.** La etapa debe pertenecer al proyecto, el usuario debe estar activo, el proyecto no puede estar `Completado` ni `Cancelado`, y un usuario no puede asignarse dos veces a la misma etapa.
+6. **Asignaciones.** Son por proyecto completo: el usuario debe estar activo, el proyecto no puede estar `Completado` ni `Cancelado`, y un usuario no puede asignarse dos veces al mismo proyecto.
 7. **Semáforo calculado.** `semaforo` no se envía (si llega, se ignora): el backend lo calcula y explica en `semaforo_motivo`.
    - *Avance esperado a hoy*: cada etapa con `fecha_inicio_est` y `fecha_fin_est` cubre su 20 % (regla 1) de forma lineal entre esas fechas.
    - `Rojo`: fecha comprometida vencida sin completar, o avance real ≥ 15 puntos por debajo del esperado.
@@ -279,7 +279,7 @@ Query: `id_puesto`, `departamento`, `tipo_recurso`, `id_jefe`, `skill` (sin dist
 PATCH acepta cualquier subconjunto; `null` solo en campos opcionales; `skills` reemplaza la lista. DELETE es baja lógica (no puedes darte de baja a ti mismo).
 
 #### `GET /usuarios/{id}/asignaciones` → `200`
-Asignaciones con proyecto y etapa resueltos, `horas_en_tareas` (sus tareas en esa etapa), `vigente` (etapa no completada y proyecto activo) y `costo_estimado` (`horas_en_tareas × costo_hora`, solo para quien ve costos).
+Asignaciones con su proyecto resuelto, `horas_en_tareas` (sus tareas en el proyecto), `vigente` (proyecto activo) y `costo_estimado` (`horas_en_tareas × costo_hora`, solo para quien ve costos).
 
 #### `GET|POST /usuarios/{id}/ausencias` · `DELETE /ausencias/{id}`
 `{tipo, fecha_inicio, fecha_fin, nota?}`. Las gestiona la propia persona o quien gestiona su departamento. `409` si se traslapa con otra.
@@ -313,7 +313,7 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
 ```json
 { "id_proyecto": 1, "nombre_proyecto": "Portal", "problema_oportunidad": "...", "objetivo": "...",
   "alcance": "...", "fuera_de_alcance": "...", "fecha_tentativa": null, "fecha_comprometida": "2026-12-15",
-  "fecha_inicio": "2026-10-01", "fecha_real_cierre": null, "horas_presupuestadas": "400.00", "horas_presupuestadas_manual": false, "id_solicitud": null, "lider_id": 1,
+  "fecha_registro": "2026-09-20", "fecha_inicio": "2026-10-01", "fecha_real_cierre": null, "horas_presupuestadas": "400.00", "horas_presupuestadas_manual": false, "id_solicitud": null, "lider_id": 1,
   "etapa_actual": "Construcción y Ejecución", "estado_proyecto": "Activo", "porcentaje_avance": "42.00",
   "semaforo": "Amarillo", "semaforo_motivo": "Avance 42 % vs. 50 % esperado",
   "departamento": "Infraestructura", "es_conjunto": false, "id_proyecto_padre": null,
@@ -321,9 +321,9 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
   "subproyectos": [] }
 ```
 
-**Espacios por departamento.** Cada proyecto pertenece a `Infraestructura`, `Procesos` o `Desarrollo de Software` (`departamento`; nulo solo en proyectos antiguos sin asignar). Un **proyecto conjunto** (`es_conjunto: true`, sin departamento) agrupa un subproyecto por departamento participante (`subproyectos`, cada uno con `id_proyecto_padre`); su avance (ponderado por las horas presupuestadas), fechas, presupuesto, estatus y semáforo (el peor) se consolidan de ellos. Tiene **etapas propias** copiadas de una plantilla «General» (§6.4.1) que su líder avanza a mano con `PATCH /proyectos/{id}/estado` (solo `etapa_actual`); al completarse todos los subproyectos queda en la última. Puede tener **tareas generales** propias (en una de sus etapas o sin etapa; no cuentan en el avance) y las tareas del conjunto y de todos sus subproyectos pueden depender entre sí (§6.7). `etapa_actual` es el nombre de una de las etapas del proyecto.
+**Espacios por departamento.** Cada proyecto pertenece a `Infraestructura`, `Procesos` o `Desarrollo de Software` (`departamento`; nulo solo en proyectos antiguos sin asignar). Un **proyecto conjunto** (`es_conjunto: true`, sin departamento) agrupa un subproyecto por departamento participante (`subproyectos`, cada uno con `id_proyecto_padre`); su avance (ponderado por las horas presupuestadas, más sus tareas generales por sus horas asignadas), fechas, presupuesto, estatus y semáforo (el peor) se consolidan de ellos. Tiene **etapas propias** copiadas de una plantilla «General» (§6.4.1) que su líder avanza a mano con `PATCH /proyectos/{id}/estado` (solo `etapa_actual`); al completarse todos los subproyectos queda en la última. Puede tener **tareas generales** propias (en una de sus etapas o sin etapa; cuentan en el avance por sus horas, con la regla 0-50-100) y las tareas del conjunto y de todos sus subproyectos pueden depender entre sí (§6.7). `etapa_actual` es el nombre de una de las etapas del proyecto.
 
-**Permisos.** Crear un proyecto: Gerente de su departamento o Administrador; un conjunto: cualquier Gerente o el Administrador. Editar, cambiar el ciclo, planificar etapas, asignar y gestionar tareas: el líder, el Gerente de su departamento o el Administrador (un conjunto, solo su líder o el Administrador). Todos pueden consultar todo.
+**Permisos.** Crear un proyecto: Gerente de su departamento o Administrador; un conjunto: cualquier Gerente o el Administrador. Editar, cambiar el ciclo, iniciar, planificar etapas, asignar y gestionar tareas: el líder, el Gerente de su departamento o el Administrador. En un conjunto, editarlo, moverlo en su ciclo, iniciarlo, planificar sus etapas y asignar también lo pueden hacer los Gerentes de los departamentos que participan; sus tareas generales, solo su líder o el Administrador.
 
 **`ProyectoDetalle`** = `ProyectoRead` + `padre` (`{ id_proyecto, nombre_proyecto, lider_id }` en un subproyecto) + `empresas_impactadas` + `horas_en_tareas` (suma de horas de sus tareas, para mostrar el presupuesto restante):
 ```json
@@ -331,6 +331,8 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
 ```
 
 #### `POST /proyectos` → `201` (devuelve `ProyectoDetalle`)
+Aprueba una solicitud: `id_solicitud` es **obligatorio** (`422` sin ella o si está `Rechazado`; `409` si ya originó un proyecto). Permiso: cualquier `Gerente` o el `Administrador` (`403`), también en otro departamento. No hay creación directa.
+
 | Campo | Tipo | Obligatorio | Notas |
 | :--- | :--- | :---: | :--- |
 | `nombre_proyecto` | string | sí | 1–200 |
@@ -338,8 +340,8 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
 | `problema_oportunidad`, `alcance`, `fuera_de_alcance` | string | no | `""` = sin definir (también al editar) |
 | `lider_id` | int | sí | usuario activo |
 | `id_solicitud` | int \| null | no | ver regla 3 |
-| `fecha_inicio`, `fecha_tentativa`, `fecha_comprometida` | date \| null | no | el inicio no puede ser posterior al fin (comprometida o, si no hay, tentativa) |
-| `horas_presupuestadas` | decimal \| null | no | ≥ 0; tope para la suma de horas de las tareas. **Omitido o `null`: se calcula** con el calendario laboral (§6.8) entre `fecha_inicio` y el fin; sin ambas fechas queda sin límite. Con valor: se fija a mano (`horas_presupuestadas_manual = true`) |
+| `fecha_tentativa`, `fecha_comprometida` | date \| null | no | el fin (comprometida o, si no hay, tentativa) no puede ser anterior al registro (hoy). `fecha_registro` la fija la API al crear; `fecha_inicio` se fija con `POST /proyectos/{id}/iniciar` |
+| `horas_presupuestadas` | decimal \| null | no | ≥ 0; tope para la suma de horas de las tareas. **Omitido o `null`: se calcula** con el calendario laboral (§6.8) entre `fecha_registro` y el fin; sin ambas fechas queda sin límite. Con valor: se fija a mano (`horas_presupuestadas_manual = true`) |
 | `empresas_impactadas` | array | no | `[{ id_empresa, id_area, nivel_impacto, notas_impacto? }]`, sin empresas repetidas; `id_area` es obligatoria y debe pertenecer a esa empresa (`id_area` es `null` solo en proyectos anteriores) |
 | `departamento` | `DepartamentoProyecto` | sí, salvo conjunto | espacio del proyecto |
 | `es_conjunto` | bool | no | `true`: proyecto conjunto (sin `departamento`) |
@@ -358,7 +360,7 @@ Respuesta `{ items: ProyectoRead[], total, limit, offset }`, ordenado del más r
 `ProyectoDetalle`. `404` si no existe.
 
 #### `PATCH /proyectos/{id_proyecto}` → `200`
-Campos editables: `nombre_proyecto`, `problema_oportunidad`, `objetivo`, `alcance`, `fuera_de_alcance`, `fecha_inicio`, `fecha_tentativa`, `fecha_comprometida`, `horas_presupuestadas`, `lider_id`, `empresas_impactadas`, `etiquetas` (reemplaza la lista) y `departamento` (solo proyectos normales: lo mueve de espacio conservando sus etapas y quitando las etiquetas del anterior). En un conjunto no se editan fechas ni presupuesto (`422`). `horas_presupuestadas` con valor lo fija a mano; `null` vuelve al cálculo automático, que se rehace al cambiar las fechas. Al cambiar fechas o presupuesto, las tareas existentes deben seguir cabiendo (`422` si no). Las fechas sí aceptan `null` para borrarlas; el resto no. `empresas_impactadas`, si se envía, **reemplaza la lista completa** con las mismas reglas que al crear (área obligatoria y de esa empresa, sin repetidas); `[]` las quita todas. Devuelve `ProyectoDetalle`.
+Campos editables: `nombre_proyecto`, `problema_oportunidad`, `objetivo`, `alcance`, `fuera_de_alcance`, `fecha_tentativa`, `fecha_comprometida`, `horas_presupuestadas`, `lider_id`, `empresas_impactadas`, `etiquetas` (reemplaza la lista) y `departamento` (solo proyectos normales: lo mueve de espacio conservando sus etapas y quitando las etiquetas del anterior). En un conjunto no se editan fechas ni presupuesto (`422`). `horas_presupuestadas` con valor lo fija a mano; `null` vuelve al cálculo automático, que se rehace al cambiar las fechas. Al cambiar fechas o presupuesto, las tareas existentes deben seguir cabiendo (`422` si no). Las fechas sí aceptan `null` para borrarlas; el resto no. `empresas_impactadas`, si se envía, **reemplaza la lista completa** con las mismas reglas que al crear (área obligatoria y de esa empresa, sin repetidas); `[]` las quita todas. Devuelve `ProyectoDetalle`.
 
 #### `DELETE /proyectos/{id_proyecto}` → `204`
 Borrado **definitivo** del proyecto con sus etapas, asignaciones, bloqueos, hitos, retrabajos, avances, compromisos, empresas impactadas y dependencias. Si venía de una solicitud de demanda en `En Ejecución`, esta vuelve a `Planeado`. Queda registrado en la bitácora. Permiso: solo Administrador (`403`). `404` si no existe. Para detener un proyecto conservando su historial, usar el estatus `Cancelado`. Un conjunto se elimina con sus subproyectos.
@@ -379,7 +381,7 @@ Todos los campos son opcionales, pero hay que enviar al menos uno de `etapa_actu
 **`EtapaRead`** (copiada de la plantilla del departamento al crear el proyecto)
 ```json
 { "id_etapa": 1, "id_proyecto": 1, "nombre_etapa": "Construcción y Ejecución", "orden_secuencia": 3,
-  "descripcion": "Se construye: …", "estados_permitidos": ["Activo", "Pausado", "Cancelado"],
+  "descripcion": "Se construye: …", "estados_permitidos": ["Activo", "En Revisión", "Pausado", "Cancelado"],
   "horas_estimadas": "120.00", "horas_efectivas_reales": "0.00",
   "fecha_inicio_est": null, "fecha_fin_est": null, "estado_etapa": "Activo" }
 ```
@@ -407,30 +409,35 @@ Cada departamento tiene varias plantillas de fases; una es la **base** (se usa s
 | `DELETE /plantillas/{id}` | No la base (`422`). |
 
 #### `GET|PUT /departamentos/{departamento}/etapas` → `200`
-Compatibilidad: las etapas de la plantilla **base** `[{ departamento, orden, nombre, descripcion, estados_permitidos }]`. `PUT { "etapas": [{ nombre, descripcion?, estados_permitidos }] }` reemplaza la lista de la base (1–12, nombres únicos); solo afecta a los proyectos que se creen después. En `estados_permitidos` se eligen `En Revisión`, `Pausado`, `Cancelado`; `Activo` siempre se permite, `Sin Iniciar` se agrega a la primera etapa y `Completado` a la última. Cada etapa pesa en el avance según sus horas estimadas (igual si alguna no tiene); cada tarea, según sus horas, y cuenta 0 % pendiente, 50 % iniciada y 100 % finalizada.
+Compatibilidad: las etapas de la plantilla **base** `[{ departamento, orden, nombre, descripcion, estados_permitidos }]`. `PUT { "etapas": [{ nombre, descripcion? }] }` reemplaza la lista de la base (1–12, nombres únicos); solo afecta a los proyectos que se creen después. Los `estados_permitidos` no se configuran (desde 0041): `Activo`, `En Revisión`, `Pausado` y `Cancelado` en todas las etapas, `Sin Iniciar` además en la primera y `Completado` en la última; las etapas de conjuntos (`General`) solo llevan los fijos. Cada etapa pesa en el avance según sus horas estimadas (igual si alguna no tiene); cada tarea, según sus horas, y cuenta 0 % pendiente, 50 % iniciada y 100 % finalizada.
 
 #### `GET /etiquetas?departamento=` · `POST /departamentos/{departamento}/etiquetas` · `PATCH|DELETE /etiquetas/{id}`
 Etiqueta `{ id_etiqueta, departamento, nombre, color }` (`color` hexadecimal `#rrggbb`, nombre único por departamento sin distinguir mayúsculas: `409`). Al eliminarla se quita de los proyectos.
 
 ---
 
+#### `POST /proyectos/{id_proyecto}/iniciar` → `200`
+Sin cuerpo. Fija `fecha_inicio` en hoy y deja el proyecto `Activo`. Permiso: quien gestiona el proyecto (`403`). En un conjunto inicia todos sus subproyectos `Sin Iniciar`; su estatus e inicio se consolidan de ellos. `422` si es un subproyecto (inicia con su general), si ya no está `Sin Iniciar` o si el conjunto no tiene subproyectos por iniciar. Si quien lo gestiona lo arranca por otra vía (mueve una tarea o cambia de ciclo), el inicio se fija igual y, en un subproyecto, arrancan también los demás de su conjunto; regresar a `Sin Iniciar` lo borra. Un subproyecto agregado a un conjunto ya iniciado arranca al crearse.
+
 ### 6.5 Asignación de recursos
 
 **`AsignacionRead`**
 ```json
-{ "id_asignacion": 1, "id_proyecto": 1, "id_usuario": 2, "id_etapa": 1,
+{ "id_asignacion": 1, "id_proyecto": 1, "id_usuario": 2,
   "perfil_requerido": "Backend", "horas_en_tareas": "64.00" }
 ```
-La asignación solo dice quién participa en qué etapa y con qué rol; no lleva horas ni dedicación. `horas_en_tareas`: horas estimadas de las tareas de esa persona en esa etapa (todas, incluidas las finalizadas); el costo se estima con ellas.
+La asignación solo dice quién participa en el proyecto y con qué rol; no lleva etapa, horas ni dedicación. `horas_en_tareas`: horas estimadas de las tareas de esa persona en el proyecto (todas, incluidas las finalizadas); el costo se estima con ellas.
 
 #### `POST /proyectos/{id_proyecto}/asignaciones` → `201`
 | Campo | Tipo | Reglas |
 | :--- | :--- | :--- |
 | `id_usuario` | int | recurso activo |
-| `id_etapa` | int | etapa del mismo proyecto |
 | `perfil_requerido` | string | 1–100 caracteres, texto libre (rol desempeñado) |
 
-Permiso: líder del proyecto, Gerentes o Administrador (`403`). El frontend muestra la carga actual de la persona en el periodo para decidir. Errores: `404` proyecto o etapa (de otro proyecto); `409` usuario ya asignado a esa etapa; `422` usuario inactivo o proyecto `Completado`/`Cancelado`.
+Permiso: líder del proyecto, Gerentes o Administrador (`403`). El frontend muestra la carga actual de la persona en el periodo para decidir. Errores: `404` proyecto; `409` usuario ya asignado al proyecto; `422` usuario inactivo o proyecto `Completado`/`Cancelado`.
+
+#### `GET /proyectos/{id_proyecto}/asignaciones/candidatos/{id_usuario}/proyectos` → `200`
+Proyectos abiertos (ni `Completado` ni `Cancelado`) en los que participa la persona, de **cualquier departamento**, con el formato de `GET /usuarios/{id}/asignaciones`. Es la única lectura que no acota la visibilidad: solo la puede usar quien puede asignar en ese proyecto (`403`). `404` si no existe el proyecto o la persona.
 
 #### `GET /proyectos/{id_proyecto}/asignaciones` → `200`
 Arreglo de `AsignacionRead`.
@@ -537,7 +544,7 @@ Query opcional: `id_etapa`, `id_usuario`, `estado`. Ordenadas por fecha límite.
 Tareas de una persona en todos sus proyectos. Sin `id_usuario`, las de quien consulta (vacío si la sesión no está ligada a una persona del Equipo). Ver las de otra persona: solo Gerentes y Administrador (`403`). Query opcional: `estado`.
 
 #### `PATCH /tareas/{id_tarea}` → `200`
-Cuerpo parcial con los campos de alta (las fechas no aceptan `null`), más `horas_reales` (≥ 0 o `null` para borrarlas; solo en tareas `Finalizado`, si no `422`). La **persona asignada** solo puede cambiar `estado` (mover la tarjeta en el kanban) y `horas_reales`; el líder, Gerentes y Administrador pueden cambiar todo. `dependencias` reemplaza la lista completa (solo quien gestiona). **Regla de dependencias:** la tarea solo puede pasar a `En progreso`, `En revisión` o `Finalizado` si todas sus dependencias están `Finalizado` (`422` que lista las pendientes); `bloqueada: true` indica que aún no puede. Agregar una dependencia a una tarea ya iniciada no la regresa a `Pendiente`. Pasar a `Finalizado` registra `fecha_finalizacion` y recalcula el avance (regla 1), lo que puede hacer avanzar la etapa o completar el proyecto. Errores: `403`; `404`; `422` como en el alta.
+Cuerpo parcial con los campos de alta (las fechas no aceptan `null`), más `horas_reales` (≥ 0 o `null` para borrarlas; solo en tareas `Finalizado`, si no `422`). La **persona asignada** solo puede cambiar `estado` (mover la tarjeta en el kanban) y `horas_reales`, y no puede sacar la tarea de `Pendiente` mientras el proyecto siga `Sin Iniciar` (`422`); el líder, Gerentes y Administrador pueden cambiar todo. `dependencias` reemplaza la lista completa (solo quien gestiona). **Regla de dependencias:** la tarea solo puede pasar a `En progreso`, `En revisión` o `Finalizado` si todas sus dependencias están `Finalizado` (`422` que lista las pendientes); `bloqueada: true` indica que aún no puede. Agregar una dependencia a una tarea ya iniciada no la regresa a `Pendiente`. Pasar a `Finalizado` registra `fecha_finalizacion` y recalcula el avance (regla 1), lo que puede hacer avanzar la etapa o completar el proyecto. Errores: `403`; `404`; `422` como en el alta.
 
 **Reprogramaciones y línea base.** Todo cambio de `fecha_inicio`/`fecha_fin` de una tarea de proyecto queda como reprogramación con su desfase en días hábiles. **Retrasar la fecha límite exige `motivo_cambio`** (`422` si falta); `id_bloqueo_causa` (opcional, un bloqueo de la tarea) atribuye el cambio a ese bloqueo.
 
@@ -561,7 +568,8 @@ Cada alta, edición, movimiento y baja de una tarea queda en la bitácora (`enti
 
 **Notificaciones** (cada mención es una):
 - `GET /notificaciones?solo_no_leidas=&limit=` → `{ no_leidas, items: [{ id_mencion, leida, fecha, autor_nombre, texto, id_tarea, titulo_tarea, id_proyecto, nombre_proyecto }] }` de quien consulta (vacío si la sesión no está ligada a una persona).
-- `POST /notificaciones/{id_mencion}/leer` → `204` (solo las propias; `404` si no). `POST /notificaciones/leer-todas` → `204`.
+- `POST /notificaciones/{id_mencion}/leer` y `POST /notificaciones/solicitudes/{id_aviso}/leer` → `204` (solo las propias; `404` si no). `POST /notificaciones/leer-todas` → `204` (menciones y avisos).
+- Al registrar una solicitud, cada `Gerente` y `Administrador` activo (también si la registró) recibe un aviso. Si es un aviso, viene `id_aviso`, `id_solicitud` y `texto` con su título (sin datos de tarea). Se marcan leídos para todos al aprobarla o rechazarla.
 
 ---
 
@@ -589,7 +597,7 @@ Cuerpo: `ConfiguracionLaboral` completo (horas entre 0 y 24; `dias_inactivos` cu
 
 **Crear y planificar un proyecto:**
 1. `GET /usuarios?activo=true` (cualquier persona activa puede liderar) y `GET /empresas` para poblar los selectores.
-2. `POST /proyectos` con empresas impactadas.
+2. `POST /demanda` y, al aprobarla, `POST /proyectos` con `id_solicitud` y empresas impactadas.
 3. `PATCH /proyectos/{id}/etapas/{id_etapa}` para planificar horas y fechas de cada etapa.
 4. `POST /proyectos/{id}/asignaciones` por cada recurso.
 5. `POST /proyectos/{id}/tareas` por cada tarea de cada etapa.
@@ -622,9 +630,16 @@ Permisos: cada quien gestiona las suyas; el Gerente, las de su departamento; el 
 | `DELETE /tareas-recurrentes/{id}` | Borra la plantilla **con todas sus tareas**; para conservarlas, pausarla |
 | `PATCH` / `DELETE /tareas/{id}` | En una tarea generada: editarla o quitar solo ese periodo (no se vuelve a generar) |
 
+**Soportes.** Eventos que no se pueden planear (un incidente, una solicitud al momento): se registran cuando ocurren, con las horas que tomaron. Son tareas de operación como las recurrentes (`TareaRead` con `soporte: true`, `id_empresa`, `nombre_empresa`, `id_area`, `nombre_area`; sin proyecto, plantilla ni periodo), con los mismos permisos, y aparecen en `GET /tareas` (Mis tareas). Sus horas quedan en el registro del día en que ocurrió; los abiertos cuentan en la carga de operación y en los reportes son `tipo = "Soporte"`, con la dimensión `empresa` (empresa atendida).
+
+| Endpoint | Notas |
+| :--- | :--- |
+| `POST /tareas/soporte` | `{ titulo, descripcion?, id_usuario? (por defecto quien registra), id_empresa (activa), id_area? (de esa empresa), fecha (hoy o antes), horas (0–24], resuelto = true }`. Resuelto: `Finalizado` ese día. Si no: `En progreso` con fecha límite hoy. `422` si la persona pasaría de 24 h registradas ese día |
+| `PATCH` / `DELETE /tareas/{id}` | Editarlo (además `id_empresa` e `id_area`, solo en soportes; cambiar la empresa sin indicar área quita la anterior) o eliminarlo con sus horas |
+
 ### 6.11 Equipos de trabajo (workspaces)
 
-Agrupan a personas de **cualquier departamento** y los proyectos de una línea de negocio (p. ej. Servicios Corporativos en Software, Combustibles). **Solo organizan** (filtros y métricas): los permisos siguen por rol y departamento. Una persona puede estar en varios equipos; un proyecto pertenece a uno o a ninguno (`proyecto.id_equipo_trabajo`), y un subproyecto siempre al de su conjunto (cambiarlo en el subproyecto da `422`; cambiarlo en el conjunto lo aplica a todos).
+Agrupan a personas de **cualquier departamento** y los proyectos que atienden (p. ej. Servicios Corporativos en Software, Combustibles). **Solo organizan** (filtros y métricas): los permisos siguen por rol y departamento. Una persona puede estar en varios equipos; un proyecto pertenece a uno o a ninguno (`proyecto.id_equipo_trabajo`), y un subproyecto siempre al de su conjunto (cambiarlo en el subproyecto da `422`; cambiarlo en el conjunto lo aplica a todos).
 
 **`EquipoTrabajoRead`**
 ```json
@@ -773,6 +788,7 @@ Todo se calcula al momento salvo los registros capturados. Montos solo para Gere
 | Endpoint | Descripción |
 |---|---|
 | `GET /horas/semana?semana=&id_usuario=` | `SemanaHoras`: tareas de la persona en la semana con horas por día. La persona, su Gerente o el Administrador. |
+| `GET /horas/resumen?desde=&hasta=&id_usuario=` | `ResumenHoras`: lo trabajado en el periodo (máx. 366 días): `total`, `capacidad` y `capacidad_a_hoy` (capacidad semanal prorrateada por la jornada del calendario, semana tipo lunes–sábado), `dias` [{ fecha, horas, jornada }] y `tareas` con horas en el periodo o finalizadas en él (`tipo` Proyecto/Recurrente/Soporte, `horas` del periodo, `finalizada_en_periodo`). Las de proyectos que quien consulta no ve solo cuentan en el total. Mismos permisos que `/horas/semana`. |
 | `PUT /horas/semana` | `{ id_usuario?, celdas: [{ id_tarea, fecha, horas }] }`; `horas: 0` borra. Sin días futuros, sin tareas de proveedor, ≤ 24 h por día. `tarea.horas_reales` = suma de registros; capturar `horas_reales` al finalizar registra la diferencia (no puede ser menor a lo registrado). |
 | `GET /tareas/{id}/horas` | Registros de la tarea. |
 | `GET` / `PUT /proyectos/{id}/presupuesto` | Por partida (mano de obra, proveedores, otros): aprobado, planeado y ejercido. Se fija solo en el proyecto de primer nivel. |
@@ -790,6 +806,21 @@ Todo se calcula al momento salvo los registros capturados. Montos solo para Gere
 | `GET` / `POST /proyectos/{id}/beneficios`, `DELETE …/{id_beneficio}` | Beneficio realizado por mes contra el estimado (`cumplimiento`). |
 | `GET /proyectos/{id}/cierre`, `POST …/cierre/aceptacion` | Lista de cierre calculada; la aceptación exige todos los puntos y la registra el Product Owner (o quien gestiona si es externo). |
 | `GET` / `POST /proyectos/{id}/lecciones`, `DELETE …/{id_leccion}` | `{ tipo: Acierto|Mejora, categoria, descripcion, recomendacion? }`. |
-| `GET` / `POST /demanda`, `PATCH` / `DELETE /demanda/{id}` | Solicitudes con `puntaje` (35 % valor, 25 % urgencia, 20 % riesgo de no hacer, 20 % alineación). Gerente y Administrador ven todas y priorizan; un proyecto creado con `id_solicitud` la pasa a `En Ejecución`. |
+| `GET` / `POST /demanda`, `PATCH` / `DELETE /demanda/{id}` | Solicitudes con `puntaje` (35 % valor, 25 % urgencia, 20 % riesgo de no hacer, 20 % alineación). Cualquier persona registra; Gerente y Administrador ven todas, priorizan y reciben un aviso; un proyecto creado con `id_solicitud` la pasa a `En Ejecución`. `Rechazado` exige motivo en `notas_analisis` (`422`). |
 | `GET /portafolio/capacidad?meses=6` | Por departamento y mes: capacidad planificable, horas comprometidas en tareas abiertas y demanda en cartera. Gerente y Administrador. |
 
+
+### 6.18 Bitácora y notas del proyecto (`/proyectos/{id}/bitacora`, `/proyectos/{id}/notas`)
+
+La bitácora es de **solo inserción**: un disparador en la BD rechaza borrar o reescribir entradas (0039). Cada entrada
+lleva `id_proyecto`, así que el historial del proyecto incluye sus tareas, entregables, asignaciones y notas; en un
+conjunto, también las de sus subproyectos. Se conserva aunque el proyecto o la tarea se eliminen.
+
+| Endpoint | Descripción |
+|---|---|
+| `GET /proyectos/{id}/bitacora` | `Paginado<BitacoraProyectoRead>`, lo más reciente primero. Filtros: `entidad` (`proyecto`, `tarea`, `hito`, `asignacion`, `nota`), `id_actor`, `desde`/`hasta` (fechas locales, inclusivas), `buscar` (texto del resumen), `limit`, `offset`. Quien ve el proyecto. |
+| `GET /proyectos/{id}/bitacora/exportar` | Lo mismo en CSV (UTF-8 con BOM, para Excel). |
+| `GET /proyectos/{id}/notas` | Notas de la PMO: fijadas primero, luego las más recientes. |
+| `POST /proyectos/{id}/notas` | `{texto, fijada?}`. Quien ve el proyecto (también cerrado); fijar al crear, quien lo gestiona. |
+| `PATCH /proyectos/{id}/notas/{id_nota}` | `{texto?, fijada?}`. Texto: solo el autor. Fijar/desfijar: el autor o quien gestiona el proyecto. |
+| `DELETE /proyectos/{id}/notas/{id_nota}` | El autor o quien gestiona el proyecto. El texto queda en la bitácora. |

@@ -6,6 +6,8 @@
 - Regla 0-50-100: una tarea pendiente aporta 0 %, una iniciada (en progreso o en revisión) el 50 % y una
   finalizada el 100 % de su peso. Así el avance no salta solo al cerrar tareas grandes.
 - Una etapa sin tareas aporta su peso completo si ya se pasó y 0 % si es la actual o posterior.
+- Grupo plano (las tareas generales de un conjunto, sin etapas que ponderar): cada tarea por sus horas, con la
+  misma regla para las de 0 h; el grupo pesa sus horas frente a las presupuestadas de los subproyectos.
 """
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -58,6 +60,25 @@ def pesos_tareas(tareas: Iterable[TareaPeso]) -> dict[int, Decimal]:
         total = sum(crudos.values())
         pesos.update({i: p / total for i, p in crudos.items()})
     return pesos
+
+
+def horas_grupo(tareas: Sequence[TareaPeso]) -> Decimal:
+    """Horas con que pesa un grupo plano: las de 0 h cuentan con el promedio de las demás; sin horas, 0."""
+    con_horas = [t.horas for t in tareas if t.horas > 0]
+    return sum(con_horas) / len(con_horas) * len(tareas) if con_horas else CERO
+
+
+def avance_plano(tareas: Sequence[TareaPeso], estados: dict[int, str] | None = None) -> Decimal:
+    """Avance (0–100) de un grupo de tareas sin etapas. `estados` como en `avance`."""
+    if not tareas:
+        return CERO
+    pesos = pesos_tareas(TareaPeso(t.id_tarea, 0, t.horas, t.estado) for t in tareas)
+    total = sum(
+        (pesos[t.id_tarea] * credito(t.estado if estados is None else estados.get(t.id_tarea, EstadoTarea.PENDIENTE.value))
+         for t in tareas),
+        CERO,
+    )
+    return min(total * CIEN, CIEN).quantize(Decimal("0.01"))
 
 
 def avance(

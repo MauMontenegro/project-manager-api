@@ -8,7 +8,7 @@
   día, hacia atrás desde el día en que se finaliza); menores, se rechaza: hay que corregir los registros.
 """
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, or_, select
@@ -22,8 +22,8 @@ from app.models.enums import EstadoProyecto, EstadoTarea
 from app.models.operacion import Tarea
 from app.models.organizacion import Usuario
 from app.models.proyecto import Proyecto
-from app.schemas.control import FilaSemanaHoras, RegistroHorasRead, SemanaHoras, SemanaHorasIn
-from app.services import calendario, recurrente_service, semaforo_service, visibilidad
+from app.schemas.control import DiaResumen, FilaSemanaHoras, RegistroHorasRead, ResumenHoras, SemanaHoras, SemanaHorasIn, TareaResumen
+from app.services import calendario, configuracion_service, recurrente_service, semaforo_service, visibilidad
 
 CERO = Decimal("0.00")
 MAX_DIA = Decimal(24)
@@ -96,7 +96,7 @@ async def semana(db: AsyncSession, actor: Actor, id_usuario: int | None, dia: da
     filas = [
         FilaSemanaHoras(
             id_tarea=t.id_tarea, titulo=t.titulo, id_proyecto=t.id_proyecto,
-            nombre_proyecto=t.proyecto.nombre_proyecto if t.proyecto else None, recurrente=t.id_recurrente is not None,
+            nombre_proyecto=t.proyecto.nombre_proyecto if t.proyecto else None, recurrente=t.id_recurrente is not None, soporte=t.soporte,
             estado=t.estado, horas_asignadas=t.horas_asignadas, horas_registradas=totales.get(t.id_tarea, CERO),
             fecha_inicio=t.fecha_inicio, fecha_fin=t.fecha_fin, horas=registros.get(t.id_tarea, {}),
         )
@@ -193,3 +193,67 @@ async def ajustar_al_finalizar(db: AsyncSession, tarea: Tarea, horas_reales: Dec
             faltan -= horas
         dia -= timedelta(days=1)
     tarea.horas_reales = horas_reales if horas_reales > 0 else None
+
+
+MAX_DIAS_RESUMEN = 366
+
+
+async def resumen(db: AsyncSession, actor: Actor, id_usuario: int | None, desde: date, hasta: date) -> ResumenHoras:
+    """Horas registradas por día y por tarea en el periodo, las tareas que terminó en él y su capacidad (la semanal
+    prorrateada por las horas de jornada del calendario laboral)."""
+    if hasta < desde:
+        raise BusinessRuleError("El fin del periodo no puede ser anterior al inicio")
+    if (hasta - desde).days >= MAX_DIAS_RESUMEN:
+        raise BusinessRuleError(f"El periodo no puede pasar de {MAX_DIAS_RESUMEN} días")
+    persona = await _persona(db, actor, id_usuario)
+    config = await configuracion_service.obtener(db)
+    hoy = calendario.hoy()
+
+    por_dia: dict[date, Decimal] = defaultdict(lambda: CERO)
+    por_tarea: dict[int, Decimal] = defaultdict(lambda: CERO)
+    for r in await db.scalars(select(RegistroHoras).where(
+        RegistroHoras.id_usuario == persona.id_usuario, RegistroHoras.fecha.between(desde, hasta)
+    )):
+        por_dia[r.fecha] += r.horas
+        por_tarea[r.id_tarea] += r.horas
+
+    tz = calendario.zona()
+    inicio = datetime.combine(desde, time.min, tz)
+    fin = datetime.combine(hasta + timedelta(days=1), time.min, tz)
+    tareas = list(await db.scalars(
+        select(Tarea).options(selectinload(Tarea.proyecto), selectinload(Tarea.empresa))
+        .where(Tarea.id_usuario == persona.id_usuario, or_(
+            Tarea.id_tarea.in_(list(por_tarea)),
+            (Tarea.fecha_finalizacion >= inicio) & (Tarea.fecha_finalizacion < fin),
+        ))
+    ))
+    # Las de proyectos que quien consulta no ve no se detallan (sus horas sí cuentan en el total).
+    if persona.id_usuario != actor.id_usuario:
+        ocultos = {t.id_proyecto for t in tareas if t.id_proyecto and not await visibilidad.puede_ver(db, actor, t.id_proyecto)}
+        tareas = [t for t in tareas if t.id_proyecto not in ocultos]
+
+    def finalizada_en(t: Tarea) -> bool:
+        return t.fecha_finalizacion is not None and desde <= calendario.fecha_local(t.fecha_finalizacion) <= hasta
+
+    filas = sorted((
+        TareaResumen(
+            id_tarea=t.id_tarea, titulo=t.titulo,
+            tipo="Soporte" if t.soporte else "Recurrente" if t.id_recurrente is not None else "Proyecto",
+            id_proyecto=t.id_proyecto, nombre_proyecto=t.proyecto.nombre_proyecto if t.proyecto else None,
+            nombre_empresa=t.empresa.nombre_empresa if t.empresa else None, estado=t.estado,
+            horas=por_tarea.get(t.id_tarea, CERO), fecha_finalizacion=t.fecha_finalizacion, finalizada_en_periodo=finalizada_en(t),
+        ) for t in tareas
+    ), key=lambda f: (-f.horas, f.titulo))
+
+    dias = [desde + timedelta(days=i) for i in range((hasta - desde).days + 1)]
+    jornadas = {d: calendario.horas_dia(config, d) for d in dias}
+    # Jornada de una semana tipo (lunes a sábado), para prorratear la capacidad semanal.
+    semana_tipo = config.horas_entre_semana * 5 + config.horas_sabado
+    factor = persona.capacidad_horas_semanales / semana_tipo if semana_tipo else CERO
+    return ResumenHoras(
+        id_usuario=persona.id_usuario, desde=desde, hasta=hasta, total=sum(por_dia.values(), CERO),
+        capacidad=round(sum(jornadas.values(), CERO) * factor, 2),
+        capacidad_a_hoy=round(sum((h for d, h in jornadas.items() if d <= hoy), CERO) * factor, 2),
+        dias=[DiaResumen(fecha=d, horas=por_dia.get(d, CERO), jornada=jornadas[d]) for d in dias],
+        tareas=filas,
+    )

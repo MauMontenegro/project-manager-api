@@ -37,7 +37,7 @@ class TipoRecurso(StrEnum):
 
 class RolSistema(StrEnum):
     """Rol de acceso: Administrador ve y gestiona todo; Gerente, su departamento (personas, proyectos y
-    configuración); Líder, crea proyectos en su departamento y gestiona los que lidera; Usuario, consulta y
+    configuración); Líder, gestiona los que lidera; Usuario, consulta y
     trabaja sus propias tareas."""
 
     ADMINISTRADOR = "Administrador"
@@ -115,6 +115,14 @@ class Frecuencia(StrEnum):
     DIARIA = "Diaria"
     SEMANAL = "Semanal"
     MENSUAL = "Mensual"
+
+
+class EstadoDocumento(StrEnum):
+    """Pendiente mientras el navegador sube el archivo; Activo al confirmarlo; Eliminado se conserva como rastro."""
+
+    PENDIENTE = "Pendiente"
+    ACTIVO = "Activo"
+    ELIMINADO = "Eliminado"
 
 
 class EstadoHito(StrEnum):

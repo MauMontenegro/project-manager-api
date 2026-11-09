@@ -1,9 +1,10 @@
 """Proyectos conjuntos: su avance y su estatus se consolidan de sus subproyectos. Tiene etapas propias (de una
 plantilla «General») que su líder avanza a mano; al completarse todo, queda en la última. Puede tener tareas propias
-(de coordinación, en una de sus etapas o sin etapa) que no cuentan en el avance.
+(generales: de coordinación, en una de sus etapas o sin etapa) que también cuentan en el avance.
 
-- Avance: promedio ponderado por las horas presupuestadas de cada subproyecto (promedio simple si
-  alguno no tiene presupuesto). Los cancelados no cuentan.
+- Avance: promedio ponderado por las horas presupuestadas de cada subproyecto, más las tareas generales por sus
+  horas asignadas (regla 0-50-100; ver `ponderacion.avance_plano`). Si algún subproyecto no tiene presupuesto no
+  hay horas con qué comparar: promedio simple, y las generales cuentan como una parte más. Los cancelados no cuentan.
 - Fechas: el inicio más temprano y los fines más tardíos. Presupuesto: la suma (nulo si alguno no tiene).
 - Semáforo de plazo: el peor de los subproyectos no cancelados, con su motivo. Fecha proyectada: la más tardía.
 - Semáforo de costo: el valor ganado de toda la familia (incluye los contratos y gastos del conjunto).
@@ -13,13 +14,16 @@ plantilla «General») que su líder avanza a mano; al completarse todo, queda e
 from datetime import date
 from decimal import Decimal
 
+from collections.abc import Sequence
+
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.enums import EstadoProyecto, Semaforo
-from app.models.operacion import EtapaProyecto
+from app.models.operacion import EtapaProyecto, Tarea
 from app.models.proyecto import Proyecto
+from app.services import ponderacion
 
 GRAVEDAD = {Semaforo.VERDE.value: 0, Semaforo.AMARILLO.value: 1, Semaforo.ROJO.value: 2}
 
@@ -32,25 +36,38 @@ def _estado(estados: set[EstadoProyecto]) -> EstadoProyecto:
     return EstadoProyecto.ACTIVO
 
 
-def _avance(hijos: list[Proyecto]) -> Decimal:
-    if not hijos:
-        return Decimal("0.00")
+def peso_generales(hijos: Sequence[Proyecto], generales: Sequence[ponderacion.TareaPeso]) -> tuple[bool, Decimal]:
+    """(si se pondera por horas, peso de las generales). Lo comparten el avance real y el esperado (valor ganado)."""
     if all(h.horas_presupuestadas for h in hijos):
-        total = sum(h.horas_presupuestadas for h in hijos)
-        avance = sum(h.porcentaje_avance * h.horas_presupuestadas for h in hijos) / total
-    else:
-        avance = sum(h.porcentaje_avance for h in hijos) / len(hijos)
-    return Decimal(avance).quantize(Decimal("0.01"))
+        return True, ponderacion.horas_grupo(generales)
+    return False, Decimal(1) if generales else Decimal(0)
 
 
-def aplicar(padre: Proyecto, hijos: list[Proyecto]) -> None:
+def _avance(hijos: list[Proyecto], generales: Sequence[ponderacion.TareaPeso] = ()) -> Decimal:
+    por_horas, peso_g = peso_generales(hijos, generales)
+    partes = [(h.porcentaje_avance, Decimal(h.horas_presupuestadas) if por_horas else Decimal(1)) for h in hijos]
+    if peso_g:
+        partes.append((ponderacion.avance_plano(generales), peso_g))
+    total = sum(w for _, w in partes)
+    if not total:
+        return Decimal("0.00")
+    return Decimal(sum(v * w for v, w in partes) / total).quantize(Decimal("0.01"))
+
+
+async def tareas_generales(db: AsyncSession, id_conjunto: int) -> list[ponderacion.TareaPeso]:
+    """Las tareas propias del conjunto (con o sin etapa), como grupo plano."""
+    filas = await db.execute(select(Tarea.id_tarea, Tarea.horas_asignadas, Tarea.estado).where(Tarea.id_proyecto == id_conjunto))
+    return [ponderacion.TareaPeso(i, 0, h or Decimal(0), e) for i, h, e in filas]
+
+
+def aplicar(padre: Proyecto, hijos: list[Proyecto], generales: Sequence[ponderacion.TareaPeso] = ()) -> None:
     if not hijos:
         return
     vigentes = [h for h in hijos if h.estado_proyecto != EstadoProyecto.CANCELADO.value]
     estado = _estado({EstadoProyecto(h.estado_proyecto) for h in hijos})
 
     padre.estado_proyecto = estado.value
-    padre.porcentaje_avance = Decimal("100.00") if estado == EstadoProyecto.COMPLETADO else _avance(vigentes)
+    padre.porcentaje_avance = Decimal("100.00") if estado == EstadoProyecto.COMPLETADO else _avance(vigentes, generales)
     padre.fecha_inicio = min((h.fecha_inicio for h in hijos if h.fecha_inicio), default=None)
     padre.fecha_tentativa = max((h.fecha_tentativa for h in hijos if h.fecha_tentativa), default=None)
     padre.fecha_comprometida = max((h.fecha_comprometida for h in hijos if h.fecha_comprometida), default=None)
@@ -72,7 +89,7 @@ async def consolidar(db: AsyncSession, padre: Proyecto) -> None:
     """Recalcula el conjunto con sus subproyectos tal como están en la sesión (no confirma)."""
     await db.flush()
     hijos = list(await db.scalars(select(Proyecto).where(Proyecto.id_proyecto_padre == padre.id_proyecto)))
-    aplicar(padre, hijos)
+    aplicar(padre, hijos, await tareas_generales(db, padre.id_proyecto))
     await _sincronizar_etapas(db, padre)
     if hijos and padre.estado_proyecto != EstadoProyecto.CANCELADO.value:
         from app.services import calendario, configuracion_service, semaforo_service  # evita el ciclo de importación

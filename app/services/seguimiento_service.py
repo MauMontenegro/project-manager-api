@@ -139,6 +139,8 @@ async def registrar_beneficio(db: AsyncSession, actor: Actor, id_proyecto: int, 
     exigir(actor.ve_costos and actor.gestiona_proyecto(proyecto), MSG_COSTOS)
     db.add(BeneficioRealizado(id_proyecto=id_proyecto, periodo=data.periodo.replace(day=1), monto=data.monto,
                               descripcion=data.descripcion, registrado_por_nombre=actor.nombre))
+    auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="edicion",
+                                resumen=f"Registró un beneficio de ${data.monto:,.2f} ({data.periodo:%m/%Y})")
     await db.commit()
     return await beneficios(db, actor, id_proyecto)
 
@@ -149,6 +151,8 @@ async def eliminar_beneficio(db: AsyncSession, actor: Actor, id_proyecto: int, i
     b = await db.get(BeneficioRealizado, id_beneficio)
     if b is None or b.id_proyecto != id_proyecto:
         raise NotFoundError(f"El registro {id_beneficio} no existe en el proyecto {id_proyecto}")
+    auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="baja",
+                                resumen=f"Eliminó el beneficio de ${b.monto:,.2f} ({b.periodo:%m/%Y})")
     await db.delete(b)
     await db.commit()
 
@@ -168,7 +172,7 @@ async def _puntos(db: AsyncSession, proyecto: Proyecto) -> list[PuntoCierre]:
     return [
         PuntoCierre(clave="tareas", etiqueta="Tareas finalizadas", cumplido=tareas[0] == tareas[1], detalle=f"{tareas[1]} de {tareas[0]}"),
         PuntoCierre(clave="entregables", etiqueta="Entregables aprobados por el Product Owner", cumplido=hitos[0] == hitos[1], detalle=f"{hitos[1]} de {hitos[0]}"),
-        PuntoCierre(clave="bloqueos", etiqueta="Sin bloqueos abiertos", cumplido=not bloqueos, detalle=f"{bloqueos} abiertos" if bloqueos else "Ninguno"),
+        PuntoCierre(clave="bloqueos", etiqueta="Sin pausas abiertas", cumplido=not bloqueos, detalle=f"{bloqueos} abiertas" if bloqueos else "Ninguna"),
         PuntoCierre(clave="riesgos", etiqueta="Riesgos cerrados o materializados", cumplido=not riesgos, detalle=f"{riesgos} abiertos" if riesgos else "Ninguno abierto"),
         PuntoCierre(clave="cambios", etiqueta="Sin cambios por decidir", cumplido=not cambios, detalle=f"{cambios} propuestos" if cambios else "Ninguno"),
         PuntoCierre(clave="pagos", etiqueta="Pagos a proveedores liquidados", cumplido=not pendientes_pago,
@@ -218,6 +222,8 @@ async def registrar_leccion(db: AsyncSession, actor: Actor, id_proyecto: int, da
     leccion = LeccionAprendida(id_proyecto=id_proyecto, tipo=data.tipo.value, categoria=data.categoria.value,
                                descripcion=data.descripcion, recomendacion=data.recomendacion, autor_nombre=actor.nombre)
     db.add(leccion)
+    auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="edicion",
+                                resumen=f"Registró una lección aprendida ({data.tipo.value}, {data.categoria.value})")
     await db.commit()
     await db.refresh(leccion)
     return LeccionRead.model_validate(leccion)
@@ -229,5 +235,7 @@ async def eliminar_leccion(db: AsyncSession, actor: Actor, id_proyecto: int, id_
     leccion = await db.get(LeccionAprendida, id_leccion)
     if leccion is None or leccion.id_proyecto != id_proyecto:
         raise NotFoundError(f"La lección {id_leccion} no existe en el proyecto {id_proyecto}")
+    auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="baja",
+                                resumen=f"Eliminó una lección aprendida ({leccion.tipo})", cambios={"descripcion": [leccion.descripcion, None]})
     await db.delete(leccion)
     await db.commit()

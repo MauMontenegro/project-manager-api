@@ -17,9 +17,11 @@ from app.models.organizacion import Area, Empresa, Usuario
 from app.models.proyecto import Proyecto
 from app.models.tablas_uniones import AsignacionRecurso, ProyectoEmpresaImpactada
 from app.services import (
-    auditoria_service, avance_service, conjunto_service, configuracion_service, departamento_service, desfase_service,
-    equipo_trabajo_service, semaforo_service, tarea_service,
+    auditoria_service, avance_service, conjunto_service, configuracion_service, demanda_service, departamento_service, desfase_service,
+    documento_service,
+    equipo_service, equipo_trabajo_service, semaforo_service, tarea_service,
 )
+from app.schemas.equipo import AsignacionPersonaRead
 from app.schemas.proyecto import (
     CAMPOS_PRODUCT_OWNER,
     AsignacionCreate,
@@ -33,7 +35,17 @@ from app.schemas.proyecto import (
 )
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden modificarlo"
-CAMPOS_CONSOLIDADOS = {"fecha_inicio", "fecha_tentativa", "fecha_comprometida", "horas_presupuestadas"}
+CAMPOS_CONSOLIDADOS = {"fecha_tentativa", "fecha_comprometida", "horas_presupuestadas"}
+# Campos del proyecto que se comparan para la bitácora, con su nombre legible.
+ETIQUETAS_CAMPOS = {
+    "nombre_proyecto": "Nombre", "problema_oportunidad": "Problema u oportunidad", "objetivo": "Objetivo",
+    "alcance": "Alcance", "fuera_de_alcance": "Fuera de alcance", "fecha_tentativa": "Fecha tentativa",
+    "fecha_comprometida": "Fecha comprometida", "horas_presupuestadas": "Horas presupuestadas", "lider_id": "Líder",
+    "product_owner_id": "Product Owner", "product_owner_nombre": "Product Owner (nombre)",
+    "product_owner_correo": "Product Owner (correo)", "product_owner_id_area": "Área del Product Owner",
+    "departamento": "Departamento", "id_equipo_trabajo": "Equipo de trabajo", "etiquetas": "Etiquetas",
+    "empresas_impactadas": "Empresas impactadas",
+}
 
 
 async def _usuario_activo(db: AsyncSession, id_usuario: int, rol: str) -> Usuario:
@@ -127,6 +139,7 @@ async def _nuevo_proyecto(
     """Proyecto de un departamento en su primera etapa, con una copia de las etapas de la plantilla elegida (o la base)."""
     proyecto = Proyecto(
         **campos,
+        fecha_registro=date.today(),
         departamento=departamento.value,
         estado_proyecto=EstadoProyecto.SIN_INICIAR.value,
         porcentaje_avance=Decimal("0.00"),
@@ -158,39 +171,36 @@ def _datos_subproyecto(padre: Proyecto | ProyectoCreate, sub: SubproyectoIn) -> 
         "lider_id": sub.lider_id,
         **{c: getattr(padre, c) for c in (
             "id_equipo_trabajo", "problema_oportunidad", "objetivo", "alcance", "fuera_de_alcance",
-            "fecha_inicio", "fecha_tentativa", "fecha_comprometida", *CAMPOS_PRODUCT_OWNER,
+            "fecha_tentativa", "fecha_comprometida", *CAMPOS_PRODUCT_OWNER,
         )},
     }
 
 
 async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -> Proyecto:
-    if data.es_conjunto:
-        exigir(actor.gestiona_equipo, "Solo los Gerentes o el Administrador pueden crear proyectos conjuntos")
-    else:
-        exigir(
-            actor.crea_proyectos_en(data.departamento),
-            f"Solo el Gerente o un Líder de {data.departamento}, o el Administrador, pueden crear proyectos en ese departamento",
-        )
+    # Todo proyecto nace de una solicitud evaluada; cualquier Gerente puede aprobarla, aunque sea de otro departamento.
+    exigir(actor.gestiona_equipo, "Solo los Gerentes o el Administrador aprueban solicitudes de proyecto")
+    if data.id_solicitud is None:
+        raise BusinessRuleError("Un proyecto se crea al aprobar su solicitud: indica id_solicitud")
     await _usuario_activo(db, data.lider_id, "Líder")
     for sub in data.subproyectos:
         await _usuario_activo(db, sub.lider_id, "Líder")
     await _validar_product_owner(db, data.product_owner_id, data.product_owner_id_area)
 
-    solicitud: SolicitudDemanda | None = None
-    if data.id_solicitud is not None:
-        solicitud = await db.get(SolicitudDemanda, data.id_solicitud)
-        if solicitud is None:
-            raise NotFoundError(f"Solicitud con id {data.id_solicitud} no existe")
-        ya_usada = await db.scalar(select(Proyecto.id_proyecto).where(Proyecto.id_solicitud == data.id_solicitud))
-        if ya_usada is not None:
-            raise ConflictError(f"La solicitud {data.id_solicitud} ya está asociada al proyecto {ya_usada}")
+    solicitud = await db.get(SolicitudDemanda, data.id_solicitud)
+    if solicitud is None:
+        raise NotFoundError(f"Solicitud con id {data.id_solicitud} no existe")
+    if solicitud.estado_demanda == EstadoDemanda.RECHAZADO.value:
+        raise BusinessRuleError("La solicitud está rechazada: reábrela antes de aprobarla")
+    ya_usada = await db.scalar(select(Proyecto.id_proyecto).where(Proyecto.id_solicitud == data.id_solicitud))
+    if ya_usada is not None:
+        raise ConflictError(f"La solicitud {data.id_solicitud} ya está asociada al proyecto {ya_usada}")
 
     await _validar_empresas_impactadas(db, data.empresas_impactadas)
     if data.id_equipo_trabajo is not None:
         await equipo_trabajo_service.existe(db, data.id_equipo_trabajo)
     fin = data.fecha_comprometida or data.fecha_tentativa
-    if data.fecha_inicio and fin and fin < data.fecha_inicio:
-        raise BusinessRuleError("La fecha de inicio del proyecto no puede ser posterior a su fecha de fin")
+    if fin and fin < date.today():
+        raise BusinessRuleError("La fecha de fin del proyecto no puede ser anterior a su registro (hoy)")
 
     departamentos = [s.departamento.value for s in data.subproyectos] if data.es_conjunto else [data.departamento.value]
     etiquetas = await _etiquetas_validas(db, data.etiquetas, departamentos)
@@ -214,10 +224,14 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
     proyecto.etiquetas = etiquetas
     db.add(proyecto)
 
-    if solicitud is not None:
-        solicitud.estado_demanda = EstadoDemanda.EN_EJECUCION.value
+    solicitud.estado_demanda = EstadoDemanda.EN_EJECUCION.value
+    await demanda_service.cerrar_avisos(db, solicitud.id_solicitud)
 
     await db.flush()
+    auditoria_service.registrar(
+        db, actor, entidad="proyecto", id_entidad=proyecto.id_proyecto, accion="alta",
+        resumen=f"Creó el proyecto «{proyecto.nombre_proyecto}» al aprobar la solicitud «{solicitud.titulo}»",
+    )
     # Solo un conjunto tiene la colección en memoria; en uno normal accederla dispararía una carga perezosa.
     for hijo in proyecto.subproyectos if data.es_conjunto else []:
         await semaforo_service.recalcular(db, hijo)
@@ -226,9 +240,39 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
     return await obtener_proyecto(db, proyecto.id_proyecto)
 
 
+def _foto(proyecto: Proyecto) -> dict[str, Any]:
+    foto = {c: getattr(proyecto, c) for c in ETIQUETAS_CAMPOS if c not in ("etiquetas", "empresas_impactadas")}
+    foto["etiquetas"] = sorted(e.nombre for e in proyecto.etiquetas)
+    foto["empresas_impactadas"] = sorted(
+        f"{e.id_empresa}/{e.id_area or '-'}/{e.nivel_impacto}" for e in proyecto.empresas_impactadas
+    )
+    return foto
+
+
+async def _registrar_edicion(db: AsyncSession, actor: Actor, proyecto: Proyecto, antes: dict[str, Any]) -> None:
+    diff = auditoria_service.diferencias(antes, _foto(proyecto))
+    if not diff:
+        return
+    partes = []
+    for campo, (a, d) in diff.items():
+        if campo in ("lider_id", "product_owner_id"):
+            a, d = [(u.nombre if (u := await db.get(Usuario, i)) else "—") if i else "—" for i in (a, d)]
+        if campo in ("problema_oportunidad", "objetivo", "alcance", "fuera_de_alcance", "empresas_impactadas"):
+            partes.append(ETIQUETAS_CAMPOS[campo])  # textos largos: el antes y después quedan en `cambios`
+        elif campo == "etiquetas":
+            partes.append(f"Etiquetas: {', '.join(d) or '—'}")
+        else:
+            partes.append(f"{ETIQUETAS_CAMPOS[campo]}: {a if a is not None else '—'} → {d if d is not None else '—'}")
+    auditoria_service.registrar(
+        db, actor, entidad="proyecto", id_entidad=proyecto.id_proyecto, accion="edicion",
+        resumen="Editó " + "; ".join(partes), cambios=diff,
+    )
+
+
 async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, data: ProyectoUpdate) -> Proyecto:
     proyecto = await obtener_proyecto(db, id_proyecto)
-    exigir(actor.gestiona_proyecto(proyecto), MSG_GESTION)
+    exigir(actor.edita_proyecto(proyecto), MSG_GESTION)
+    antes = _foto(proyecto)
     cambios = data.model_dump(exclude_unset=True)
 
     for campo in ("nombre_proyecto", "problema_oportunidad", "objetivo", "alcance", "fuera_de_alcance", "lider_id",
@@ -296,6 +340,7 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
         if CAMPOS_CONSOLIDADOS & cambios.keys():
             await tarea_service.validar_proyecto_contra_tareas(db, proyecto)
 
+    await _registrar_edicion(db, actor, proyecto, antes)
     await semaforo_service.recalcular(db, proyecto)
     await db.commit()
     return await obtener_proyecto(db, id_proyecto)
@@ -315,6 +360,7 @@ async def eliminar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int) ->
     """Borrado definitivo con todo lo que cuelga del proyecto. Un conjunto se borra con sus subproyectos."""
     exigir(actor.es_admin, "Solo el Administrador puede eliminar proyectos")
     proyecto = await obtener_proyecto(db, id_proyecto)
+    ids = [proyecto.id_proyecto, *(h.id_proyecto for h in proyecto.subproyectos)]
 
     for hijo in proyecto.subproyectos:
         await _borrar(db, hijo)
@@ -327,6 +373,7 @@ async def eliminar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int) ->
     if proyecto.id_proyecto_padre is not None:
         await conjunto_service.consolidar(db, await db.get(Proyecto, proyecto.id_proyecto_padre))
     await db.commit()
+    await documento_service.borrar_de_proyectos(ids)
 
 
 async def agregar_subproyecto(db: AsyncSession, actor: Actor, id_proyecto: int, data: SubproyectoIn) -> Proyecto:
@@ -349,6 +396,14 @@ async def agregar_subproyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
     hijo.id_proyecto_padre = padre.id_proyecto
     db.add(hijo)
     await semaforo_service.recalcular(db, hijo)
+    if padre.estado_proyecto != EstadoProyecto.SIN_INICIAR.value:  # se suma a un conjunto ya iniciado
+        hijo.estado_proyecto = EstadoProyecto.ACTIVO.value
+        await avance_service.recalcular(db, hijo, por_tareas=False)
+    await db.flush()
+    auditoria_service.registrar(
+        db, actor, entidad="proyecto", id_entidad=hijo.id_proyecto, id_proyecto=padre.id_proyecto, accion="alta",
+        resumen=f"{data.departamento.value} se suma al proyecto conjunto",
+    )
     await db.commit()
     return await obtener_proyecto(db, id_proyecto)
 
@@ -367,7 +422,7 @@ async def quitar_subproyecto(db: AsyncSession, actor: Actor, id_proyecto: int, i
 
     padre.etiquetas = [e for e in padre.etiquetas if e.departamento != hijo.departamento]
     auditoria_service.registrar(
-        db, actor, entidad="proyecto", id_entidad=id_subproyecto, accion="baja",
+        db, actor, entidad="proyecto", id_entidad=id_subproyecto, id_proyecto=padre.id_proyecto, accion="baja",
         resumen=f"{hijo.departamento} deja el proyecto conjunto «{padre.nombre_proyecto}»",
     )
     await _borrar(db, hijo)
@@ -390,7 +445,7 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
     - `Completado` fija `fecha_real_cierre` y el avance en 100 %.
     - Un conjunto solo mueve su etapa con las mismas reglas: su estatus se consolida de los subproyectos."""
     proyecto = await obtener_proyecto(db, id_proyecto)
-    exigir(actor.gestiona_proyecto(proyecto), MSG_GESTION)
+    exigir(actor.edita_proyecto(proyecto), MSG_GESTION)
     if proyecto.es_conjunto and data.estado_proyecto is not None:
         raise BusinessRuleError("El estatus de un proyecto conjunto se consolida de sus subproyectos: solo cambia su etapa")
     estado_actual = EstadoProyecto(proyecto.estado_proyecto)
@@ -407,6 +462,12 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
         raise BusinessRuleError(f"Solo se puede avanzar a la siguiente etapa: '{nombres[i_origen + 1]}'")
     destino = etapas[i_destino]
     if proyecto.es_conjunto:
+        if destino.nombre_etapa != proyecto.etapa_actual:
+            auditoria_service.registrar(
+                db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="ciclo",
+                resumen=f"Etapa: «{proyecto.etapa_actual}» → «{destino.nombre_etapa}»",
+                cambios={"etapa_actual": [proyecto.etapa_actual, destino.nombre_etapa]},
+            )
         proyecto.etapa_actual = destino.nombre_etapa
         avance_service.sincronizar_etapas(etapas, destino.orden_secuencia, estado_actual)
         await db.commit()
@@ -419,23 +480,62 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
             f"El estatus '{estado.value}' no está permitido en '{destino.nombre_etapa}'. Permitidos: {permitidos}"
         )
 
+    ciclo = auditoria_service.diferencias(
+        {"etapa_actual": proyecto.etapa_actual, "estado_proyecto": proyecto.estado_proyecto},
+        {"etapa_actual": destino.nombre_etapa, "estado_proyecto": estado.value},
+    )
+    if ciclo:
+        auditoria_service.registrar(
+            db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="ciclo", cambios=ciclo,
+            resumen="; ".join(
+                f"{'Etapa' if c == 'etapa_actual' else 'Estatus'}: «{a}» → «{d}»" for c, (a, d) in ciclo.items()
+            ),
+        )
     proyecto.etapa_actual = destino.nombre_etapa
     proyecto.estado_proyecto = estado.value
     if estado == EstadoProyecto.COMPLETADO:
         proyecto.fecha_real_cierre = data.fecha_real_cierre or date.today()
+        if proyecto.fecha_inicio and proyecto.fecha_real_cierre < proyecto.fecha_inicio:
+            raise BusinessRuleError("La fecha real de cierre no puede ser anterior al inicio del proyecto")
 
     await avance_service.recalcular(db, proyecto, por_tareas=False)
     await db.commit()
     return await obtener_proyecto(db, id_proyecto)
 
 
+async def iniciar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int) -> Proyecto:
+    """Fija el inicio real en hoy y deja el proyecto `Activo`. En un conjunto, inicia sus subproyectos sin iniciar:
+    su estatus y su inicio se consolidan de ellos. Un subproyecto no se inicia por su cuenta."""
+    proyecto = await obtener_proyecto(db, id_proyecto)
+    exigir(actor.edita_proyecto(proyecto), MSG_GESTION)
+    if proyecto.id_proyecto_padre is not None:
+        raise BusinessRuleError("Un subproyecto inicia con su proyecto general: inícialo desde ahí")
+    if proyecto.estado_proyecto != EstadoProyecto.SIN_INICIAR.value:
+        raise BusinessRuleError(f"El proyecto ya no está 'Sin Iniciar' (está '{proyecto.estado_proyecto}')")
+    por_iniciar = (
+        [h for h in proyecto.subproyectos if h.estado_proyecto == EstadoProyecto.SIN_INICIAR.value]
+        if proyecto.es_conjunto else [proyecto]
+    )
+    if not por_iniciar:
+        raise BusinessRuleError("El proyecto conjunto no tiene subproyectos por iniciar")
+    for p in por_iniciar:
+        p.estado_proyecto = EstadoProyecto.ACTIVO.value
+        auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=p.id_proyecto, accion="edicion", resumen="Inició el proyecto")
+        await avance_service.recalcular(db, p, por_tareas=False)
+    await db.commit()
+    return await obtener_proyecto(db, id_proyecto)
+
+
 def _filtros(
     p: Any, *, semaforo: Semaforo | None, id_empresa: int | None, estado: EstadoProyecto | None,
-    etapa: str | None, lider_id: int | None, etiquetas: list[int] | None,
+    etapa: str | None, lider_id: int | None, etiquetas: list[int] | None, buscar: str | None,
 ) -> list:
     """Condiciones sobre `p` (Proyecto o un alias). Una empresa se considera vinculada a un proyecto si es
     una de las empresas impactadas o si es la empresa solicitante de la demanda de origen."""
     filtros = []
+    if buscar:
+        patron = "%" + buscar.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        filtros.append(p.nombre_proyecto.ilike(patron, escape="\\"))
     if semaforo is not None:
         filtros.append(p.semaforo == semaforo.value)
     if estado is not None:
@@ -460,12 +560,14 @@ async def listar_portafolio(
     db: AsyncSession,
     *,
     departamento: DepartamentoProyecto | None = None,
+    departamentos: list[DepartamentoProyecto] | None = None,
     semaforo: Semaforo | None = None,
     id_empresa: int | None = None,
     estado: EstadoProyecto | None = None,
     etapa: str | None = None,
     lider_id: int | None = None,
     etiquetas: list[int] | None = None,
+    buscar: str | None = None,
     id_equipo_trabajo: int | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -473,24 +575,27 @@ async def listar_portafolio(
 ) -> tuple[list[Proyecto], int]:
     """Portafolio de primer nivel: proyectos normales y conjuntos (con sus subproyectos anidados).
 
-    Con `departamento`, el espacio de ese departamento: sus proyectos y los conjuntos en que participa.
-    Un conjunto cumple cada filtro si lo cumple él o alguno de sus subproyectos (del departamento, si se indica);
-    `etiquetas` cumple si tiene cualquiera de ellas. `visibles`: condición de visibilidad del rol (un conjunto se ve
-    entero o no se ve)."""
+    Con `departamento`, el espacio de ese departamento: sus proyectos y los conjuntos en que participa; con
+    `departamentos`, igual pero con cualquiera de ellos (en que participe al menos uno).
+    Un conjunto cumple cada filtro si lo cumple él o alguno de sus subproyectos (de esos departamentos, si se indican);
+    `etiquetas` cumple si tiene cualquiera de ellas; `buscar`, si su nombre contiene el texto. `visibles`: condición
+    de visibilidad del rol (un conjunto se ve entero o no se ve)."""
+    deptos = [d.value for d in ([departamento] if departamento is not None else departamentos or [])]
     hijo = aliased(Proyecto)
     de_hijo = [hijo.id_proyecto_padre == Proyecto.id_proyecto]
-    if departamento is not None:
-        de_hijo.append(hijo.departamento == departamento.value)
+    if deptos:
+        de_hijo.append(hijo.departamento.in_(deptos))
 
     filtros = [Proyecto.id_proyecto_padre.is_(None)]
     if visibles is not None:
         filtros.append(visibles)
     if id_equipo_trabajo is not None:  # los subproyectos comparten el de su conjunto
         filtros.append(Proyecto.id_equipo_trabajo == id_equipo_trabajo)
-    if departamento is not None:
-        filtros.append(or_(Proyecto.departamento == departamento.value, exists().where(*de_hijo)))
+    if deptos:
+        filtros.append(or_(Proyecto.departamento.in_(deptos), exists().where(*de_hijo)))
     criterios = dict(
         semaforo=semaforo, id_empresa=id_empresa, estado=estado, etapa=etapa, lider_id=lider_id, etiquetas=etiquetas,
+        buscar=(buscar or "").strip() or None,
     )
     propios, de_hijos = _filtros(Proyecto, **criterios), _filtros(hijo, **criterios)
     filtros += [
@@ -511,7 +616,7 @@ async def listar_portafolio(
 async def actualizar_etapa(
     db: AsyncSession, actor: Actor, id_proyecto: int, id_etapa: int, data: EtapaUpdate
 ) -> EtapaProyecto:
-    exigir(actor.gestiona_proyecto(await obtener_proyecto(db, id_proyecto)), MSG_GESTION)
+    exigir(actor.edita_proyecto(await obtener_proyecto(db, id_proyecto)), MSG_GESTION)
     etapa = await db.get(EtapaProyecto, id_etapa)
     if etapa is None or etapa.id_proyecto != id_proyecto:
         raise NotFoundError(f"La etapa {id_etapa} no existe en el proyecto {id_proyecto}")
@@ -519,8 +624,15 @@ async def actualizar_etapa(
     cambios = data.model_dump(exclude_unset=True)
     if "horas_estimadas" in cambios and cambios["horas_estimadas"] is None:
         raise BusinessRuleError("horas_estimadas no puede ser nulo")
+    antes = {c: getattr(etapa, c) for c in cambios}
     for campo, valor in cambios.items():
         setattr(etapa, campo, valor)
+    diff = auditoria_service.diferencias(antes, cambios)
+    if diff:
+        auditoria_service.registrar(
+            db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="edicion", cambios=diff,
+            resumen=f"Editó la etapa «{etapa.nombre_etapa}»: {', '.join(diff)}",
+        )
     if etapa.fecha_inicio_est and etapa.fecha_fin_est and etapa.fecha_fin_est < etapa.fecha_inicio_est:
         raise BusinessRuleError("fecha_fin_est no puede ser anterior a fecha_inicio_est")
 
@@ -536,16 +648,16 @@ async def listar_etapas(db: AsyncSession, id_proyecto: int) -> list[EtapaProyect
 
 
 async def _con_horas_en_tareas(db: AsyncSession, asignaciones: list[AsignacionRecurso]) -> list[AsignacionRead]:
-    """Agrega a cada asignación las horas estimadas de las tareas de esa persona en esa etapa."""
-    etapas = {a.id_etapa for a in asignaciones}
+    """Agrega a cada asignación las horas estimadas de las tareas de esa persona en el proyecto."""
+    proyectos = {a.id_proyecto for a in asignaciones}
     filas = await db.execute(
-        select(Tarea.id_usuario, Tarea.id_etapa, func.sum(Tarea.horas_asignadas))
-        .where(Tarea.id_etapa.in_(etapas))
-        .group_by(Tarea.id_usuario, Tarea.id_etapa)
-    ) if etapas else []
-    horas = {(u, e): h for u, e, h in filas}
+        select(Tarea.id_usuario, Tarea.id_proyecto, func.sum(Tarea.horas_asignadas))
+        .where(Tarea.id_proyecto.in_(proyectos))
+        .group_by(Tarea.id_usuario, Tarea.id_proyecto)
+    ) if proyectos else []
+    horas = {(u, p): h for u, p, h in filas}
     return [
-        AsignacionRead.model_validate(a).model_copy(update={"horas_en_tareas": horas.get((a.id_usuario, a.id_etapa), Decimal(0))})
+        AsignacionRead.model_validate(a).model_copy(update={"horas_en_tareas": horas.get((a.id_usuario, a.id_proyecto), Decimal(0))})
         for a in asignaciones
     ]
 
@@ -553,37 +665,43 @@ async def _con_horas_en_tareas(db: AsyncSession, asignaciones: list[AsignacionRe
 async def asignar_recurso(db: AsyncSession, actor: Actor, id_proyecto: int, data: AsignacionCreate) -> AsignacionRead:
     proyecto = await obtener_proyecto(db, id_proyecto)
     exigir(
-        actor.gestiona_proyecto(proyecto),
+        actor.edita_proyecto(proyecto),
         "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden asignar recursos",
     )
     if EstadoProyecto(proyecto.estado_proyecto) in ESTADOS_FINALES:
         raise BusinessRuleError(f"No se pueden asignar recursos a un proyecto en estado '{proyecto.estado_proyecto}'")
 
-    etapa = await db.get(EtapaProyecto, data.id_etapa)
-    if etapa is None or etapa.id_proyecto != id_proyecto:
-        raise NotFoundError(f"La etapa {data.id_etapa} no existe en el proyecto {id_proyecto}")
-
     usuario = await _usuario_activo(db, data.id_usuario, "Usuario")
 
     duplicada = await db.scalar(
         select(AsignacionRecurso.id_asignacion).where(
-            AsignacionRecurso.id_usuario == data.id_usuario, AsignacionRecurso.id_etapa == data.id_etapa
+            AsignacionRecurso.id_usuario == data.id_usuario, AsignacionRecurso.id_proyecto == id_proyecto
         )
     )
     if duplicada is not None:
-        raise ConflictError(f"El usuario {data.id_usuario} ya está asignado a la etapa {data.id_etapa}")
+        raise ConflictError(f"El usuario {data.id_usuario} ya está asignado al proyecto {id_proyecto}")
 
     asignacion = AsignacionRecurso(id_proyecto=id_proyecto, **data.model_dump())
     db.add(asignacion)
     await db.flush()
     auditoria_service.registrar(
-        db, actor, entidad="asignacion", id_entidad=asignacion.id_asignacion, id_usuario_afectado=usuario.id_usuario,
+        db, actor, entidad="asignacion", id_entidad=asignacion.id_asignacion, id_proyecto=id_proyecto,
+        id_usuario_afectado=usuario.id_usuario,
         accion="alta",
-        resumen=f"Asignado a «{proyecto.nombre_proyecto}» · {etapa.nombre_etapa} como {data.perfil_requerido}",
+        resumen=f"Asignado a «{proyecto.nombre_proyecto}» como {data.perfil_requerido}",
     )
     await db.commit()
     await db.refresh(asignacion)
     return (await _con_horas_en_tareas(db, [asignacion]))[0]
+
+
+async def proyectos_de_candidato(db: AsyncSession, actor: Actor, id_proyecto: int, id_usuario: int) -> list[AsignacionPersonaRead]:
+    """Al asignar a una persona, quien gestiona el proyecto ve todos sus proyectos abiertos, sin importar el departamento."""
+    exigir(
+        actor.edita_proyecto(await obtener_proyecto(db, id_proyecto)),
+        "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden asignar recursos",
+    )
+    return await equipo_service.asignaciones_abiertas_de_candidato(db, actor, id_usuario)
 
 
 async def listar_asignaciones(db: AsyncSession, id_proyecto: int) -> list[AsignacionRead]:

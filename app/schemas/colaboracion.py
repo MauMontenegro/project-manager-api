@@ -38,16 +38,20 @@ class EventoTarea(BaseModel):
 
 
 class Notificacion(BaseModel):
-    id_mencion: int
+    """Una mención en una tarea (`id_mencion`) o el aviso de una solicitud por evaluar (`id_aviso`)."""
+
+    id_mencion: int | None = None
+    id_aviso: int | None = None
     leida: bool
     fecha: datetime
     autor_nombre: str
     texto: str
-    id_tarea: int
-    titulo_tarea: str
+    id_tarea: int | None = None
+    titulo_tarea: str | None = None
+    id_solicitud: int | None = None
     # Nulos en una tarea recurrente (operación): entonces viene `id_recurrente`.
-    id_proyecto: int | None
-    nombre_proyecto: str | None
+    id_proyecto: int | None = None
+    nombre_proyecto: str | None = None
     id_recurrente: int | None = None
 
 

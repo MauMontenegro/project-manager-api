@@ -5,7 +5,7 @@ Modelo:
 - Horas disponibles de una semana = planificable × (días hábiles sin ausencia / 5).
 - La carga sale solo de las tareas abiertas (no `Finalizado`): sus horas se reparten entre los días
   hábiles de su rango de fechas (obligatorias).
-  Las asignaciones solo dicen quién participa en qué etapa y con qué rol; no consumen capacidad.
+  Las asignaciones solo dicen quién participa en qué proyecto y con qué rol; no consumen capacidad.
 - No consumen capacidad las tareas de etapas completadas o canceladas ni de proyectos completados, cancelados o pausados.
 - Operación aparte: las tareas recurrentes abiertas (y los periodos futuros aún no generados, proyectados)
   consumen la capacidad de operación = capacidad semanal × (100 − % dedicado a proyectos).
@@ -80,7 +80,7 @@ async def calcular(db: AsyncSession, usuarios: list[Usuario], desde: date, seman
     filas = await db.execute(
         select(Tarea.id_usuario, Tarea.horas_asignadas, Tarea.fecha_inicio, Tarea.fecha_fin).where(
             Tarea.id_usuario.in_(ids),
-            Tarea.id_recurrente.is_not(None),
+            Tarea.id_proyecto.is_(None),  # recurrentes y soportes abiertos
             Tarea.estado != EstadoTarea.FINALIZADO.value,
             Tarea.horas_asignadas > 0,
             Tarea.fecha_inicio <= fin,

@@ -61,6 +61,12 @@ async def leer_todas(db: DbSession, actor: CurrentActor):
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/notificaciones/solicitudes/{id_aviso}/leer", status_code=status.HTTP_204_NO_CONTENT)
+async def leer_aviso_solicitud(id_aviso: int, db: DbSession, actor: CurrentActor):
+    await colaboracion_service.marcar_aviso_leido(db, actor, id_aviso)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/notificaciones/{id_mencion}/leer", status_code=status.HTTP_204_NO_CONTENT)
 async def leer(id_mencion: int, db: DbSession, actor: CurrentActor):
     await colaboracion_service.marcar_leidas(db, actor, id_mencion)

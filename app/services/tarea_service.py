@@ -5,7 +5,8 @@ avanzar el proyecto de etapa (ver avance_service). En un proyecto conjunto, sus 
 propias van en una de sus etapas o sin etapa, y no cuentan en su avance (que se consolida de los subproyectos); su tablero muestra
 además las de todos sus subproyectos, que solo se editan en el suyo. Las dependencias pueden cruzar entre
 el conjunto y sus subproyectos. Recurrentes: las genera recurrente_service y se gestionan igual (kanban,
-horas, comentarios), sin etapa, dependencias ni presupuesto.
+horas, comentarios), sin etapa, dependencias ni presupuesto. Los soportes (eventos no planeados, ver soporte_service) son
+operación igual que las recurrentes y se editan con las mismas reglas.
 
 Proveedores: una tarea de proyecto puede realizarla un proveedor con contrato en el proyecto (`id_proveedor`). Su
 responsable es entonces el supervisor interno que la actualiza, y no lleva horas (se paga por contrato): no consume
@@ -27,7 +28,7 @@ from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.departamento import Etiqueta
 from app.models.enums import EstadoProyecto, EstadoTarea, Frecuencia
 from app.models.operacion import BloqueoInterrupcion, EtapaProyecto, HitoEntregable, ReprogramacionTarea, Tarea, TareaDependencia
-from app.models.organizacion import Usuario
+from app.models.organizacion import Area, Empresa, Usuario
 from app.models.proyecto import Proyecto
 from app.models.recurrente import TareaRecurrente
 from app.models.tablas_uniones import AsignacionRecurso
@@ -90,6 +91,8 @@ def _leer(t: Tarea, num_comentarios: int, hitos: tuple[int, int], config, ahora:
         id_etapa=t.id_etapa, nombre_etapa=e.nombre_etapa if e else None,
         orden_etapa=e.orden_secuencia if e else None,
         id_recurrente=t.id_recurrente, frecuencia=r.frecuencia if r else None, periodo=t.periodo,
+        soporte=t.soporte, id_empresa=t.id_empresa, nombre_empresa=t.empresa.nombre_empresa if t.empresa else None,
+        id_area=t.id_area, nombre_area=t.area.nombre_area if t.area else None,
         # Las de su tarea recurrente o, en una de proyecto, las del proyecto (para filtrar todas por tipo).
         etiquetas=[EtiquetaRead.model_validate(x) for x in (r.etiquetas if r else p.etiquetas if p else [])],
         id_usuario=t.id_usuario, nombre_usuario=t.usuario.nombre,
@@ -103,7 +106,7 @@ def _leer(t: Tarea, num_comentarios: int, hitos: tuple[int, int], config, ahora:
 def _consulta():
     return select(Tarea).options(
         selectinload(Tarea.proyecto).selectinload(Proyecto.etiquetas), selectinload(Tarea.etapa), selectinload(Tarea.usuario),
-        selectinload(Tarea.proveedor),
+        selectinload(Tarea.proveedor), selectinload(Tarea.empresa), selectinload(Tarea.area),
         selectinload(Tarea.recurrente).selectinload(TareaRecurrente.etiquetas),
         # Mismo proyecto que la tarea a veces: se cargan igual (con etiquetas) para que una ruta no deje a la otra a medias.
         selectinload(Tarea.dependencias).selectinload(Tarea.proyecto).selectinload(Proyecto.etiquetas),
@@ -260,13 +263,11 @@ async def _validar_limites(
     db: AsyncSession, proyecto: Proyecto, *, inicio: date | None, fin: date | None, horas: Decimal,
     excluir: int | None = None,
 ) -> None:
-    """La tarea debe caer dentro de las fechas del proyecto y no exceder su presupuesto de horas (el de un
+    """La tarea no puede pasar del fin del proyecto (se planea antes de iniciarlo) ni exceder su presupuesto de horas (el de un
     conjunto es la suma del de sus subproyectos: sus tareas propias no lo consumen)."""
     for nombre, valor in (("El inicio", inicio), ("La fecha límite", fin)):
         if valor is None:
             continue
-        if proyecto.fecha_inicio and valor < proyecto.fecha_inicio:
-            raise BusinessRuleError(f"{nombre} de la tarea ({_f(valor)}) es anterior al inicio del proyecto ({_f(proyecto.fecha_inicio)})")
         if proyecto.fecha_fin and valor > proyecto.fecha_fin:
             raise BusinessRuleError(f"{nombre} de la tarea ({_f(valor)}) es posterior al fin del proyecto ({_f(proyecto.fecha_fin)})")
 
@@ -282,8 +283,8 @@ async def _validar_limites(
 
 async def validar_proyecto_contra_tareas(db: AsyncSession, proyecto: Proyecto) -> None:
     """Al editar fechas o presupuesto del proyecto, sus tareas existentes deben seguir cabiendo."""
-    if proyecto.fecha_inicio and proyecto.fecha_fin and proyecto.fecha_fin < proyecto.fecha_inicio:
-        raise BusinessRuleError("La fecha de inicio del proyecto no puede ser posterior a su fecha de fin")
+    if proyecto.fecha_fin and proyecto.fecha_fin < proyecto.fecha_registro:
+        raise BusinessRuleError("La fecha de fin del proyecto no puede ser anterior a su registro")
     if proyecto.horas_presupuestadas is not None:
         usadas = await horas_en_tareas(db, proyecto.id_proyecto)
         if usadas > proyecto.horas_presupuestadas:
@@ -291,8 +292,6 @@ async def validar_proyecto_contra_tareas(db: AsyncSession, proyecto: Proyecto) -
                 f"El presupuesto ({proyecto.horas_presupuestadas} h) es menor que las horas ya asignadas en tareas ({usadas} h)"
             )
     fuera = []
-    if proyecto.fecha_inicio:
-        fuera.append(or_(Tarea.fecha_inicio < proyecto.fecha_inicio, Tarea.fecha_fin < proyecto.fecha_inicio))
     if proyecto.fecha_fin:
         fuera.append(or_(Tarea.fecha_inicio > proyecto.fecha_fin, Tarea.fecha_fin > proyecto.fecha_fin))
     if fuera:
@@ -304,7 +303,7 @@ async def validar_proyecto_contra_tareas(db: AsyncSession, proyecto: Proyecto) -
 # ---------- Trazabilidad (bitácora, entidad = "tarea") ----------
 CAMPOS_TRAZADOS = (
     "titulo", "descripcion", "id_etapa", "id_usuario", "id_proveedor", "horas_asignadas", "horas_reales", "fecha_inicio", "fecha_fin",
-    "estado",
+    "estado", "id_empresa", "id_area",
 )
 
 
@@ -315,6 +314,30 @@ def _foto(tarea: Tarea) -> dict:
 async def _nombre_usuario(db: AsyncSession, id_usuario: int | None) -> str:
     u = await db.get(Usuario, id_usuario) if id_usuario else None
     return u.nombre if u else "—"
+
+
+async def _nombre_empresa(db: AsyncSession, id_empresa: int | None) -> str:
+    e = await db.get(Empresa, id_empresa) if id_empresa else None
+    return e.nombre_empresa if e else "sin empresa"
+
+
+async def _nombre_area(db: AsyncSession, id_area: int | None) -> str:
+    a = await db.get(Area, id_area) if id_area else None
+    return a.nombre_area if a else "sin área"
+
+
+async def validar_empresa_area(db: AsyncSession, id_empresa: int | None, id_area: int | None) -> None:
+    """La empresa atendida de un soporte existe y está activa; el área, si la hay, es de esa empresa."""
+    if id_empresa is not None:
+        empresa = await db.get(Empresa, id_empresa)
+        if empresa is None or not empresa.activo:
+            raise BusinessRuleError(f"Empresa con id {id_empresa} no existe o está inactiva")
+    if id_area is not None:
+        area = await db.get(Area, id_area)
+        if area is None:
+            raise BusinessRuleError(f"Área con id {id_area} no existe")
+        if area.id_empresa != id_empresa:
+            raise BusinessRuleError("El área debe ser de la empresa atendida")
 
 
 async def _nombre_proveedor(db: AsyncSession, id_proveedor: int | None) -> str:
@@ -368,6 +391,10 @@ async def _registrar_cambios(db: AsyncSession, actor: Actor, tarea: Tarea, antes
             partes.append(f"Título: «{a}» → «{d}»")
         elif campo == "descripcion":
             partes.append("Descripción actualizada")
+        elif campo == "id_empresa":
+            partes.append(f"Empresa atendida: {await _nombre_empresa(db, a)} → {await _nombre_empresa(db, d)}")
+        elif campo == "id_area":
+            partes.append(f"Área: {await _nombre_area(db, a)} → {await _nombre_area(db, d)}")
         else:
             etiqueta = {
                 "horas_asignadas": "Horas", "horas_reales": "Horas reales", "fecha_inicio": "Inicio", "fecha_fin": "Fecha límite",
@@ -376,7 +403,7 @@ async def _registrar_cambios(db: AsyncSession, actor: Actor, tarea: Tarea, antes
     if nota:
         partes.append(nota)
     auditoria_service.registrar(
-        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario,
+        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_proyecto=tarea.id_proyecto, id_usuario_afectado=tarea.id_usuario,
         accion="movimiento" if set(diff) == {"estado"} else "edicion", resumen="; ".join(partes), cambios=diff,
     )
 
@@ -498,7 +525,7 @@ async def crear_tarea(db: AsyncSession, actor: Actor, id_proyecto: int, data: Ta
     db.add(tarea)
     await db.flush()
     auditoria_service.registrar(
-        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion="alta",
+        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_proyecto=tarea.id_proyecto, id_usuario_afectado=tarea.id_usuario, accion="alta",
         resumen=f"Creó la tarea · responsable {await _nombre_usuario(db, tarea.id_usuario)}"
         + (f" · la realiza {await _nombre_proveedor(db, tarea.id_proveedor)}" if tarea.id_proveedor else f" · {_fmt(tarea.horas_asignadas)}")
         + f" · {tarea.estado}" + (f" · depende de {await _titulos(db, [d.id_tarea for d in dependencias])}" if dependencias else ""),
@@ -511,16 +538,21 @@ async def crear_tarea(db: AsyncSession, actor: Actor, id_proyecto: int, data: Ta
 
 async def actualizar_tarea(db: AsyncSession, actor: Actor, id_tarea: int, data: TareaUpdate) -> TareaRead:
     tarea = await _obtener(db, id_tarea)
-    if tarea.id_recurrente is not None:
-        return await _actualizar_recurrente(db, actor, tarea, data)
+    if tarea.id_proyecto is None:
+        return await _actualizar_operacion(db, actor, tarea, data)
     proyecto = await _proyecto_abierto(db, tarea.id_proyecto)
     cambios = data.model_dump(exclude_unset=True)
+    if cambios.pop("id_empresa", None) is not None or cambios.pop("id_area", None) is not None:
+        raise BusinessRuleError("La empresa atendida y el área solo aplican a los soportes")
     motivo = (cambios.pop("motivo_cambio", None) or "").strip() or None
     id_bloqueo_causa = cambios.pop("id_bloqueo_causa", None)
 
     if not _gestiona(actor, proyecto):
         exigir(actor.id_usuario == tarea.id_usuario, "Solo la persona asignada o quien gestiona el proyecto puede mover esta tarea")
         exigir(set(cambios) <= {"estado", "horas_reales"}, "Solo puedes cambiar el estado y las horas reales de tus tareas")
+        # Sacar una tarea de Pendiente arranca el proyecto: eso solo lo decide quien lo gestiona.
+        if proyecto.estado_proyecto == EstadoProyecto.SIN_INICIAR.value and cambios.get("estado") not in (None, EstadoTarea.PENDIENTE):
+            raise BusinessRuleError("El proyecto aún no se inicia: su líder o Gerencia deben iniciarlo antes de mover tareas")
 
     for campo in ("titulo", "id_usuario", "horas_asignadas", "fecha_inicio", "fecha_fin", "estado"):
         if campo in cambios and cambios[campo] is None:
@@ -564,22 +596,32 @@ async def actualizar_tarea(db: AsyncSession, actor: Actor, id_tarea: int, data: 
     _marcar_finalizacion(tarea)
     await _registrar_cambios(db, actor, tarea, antes, nota=_nota_reprogramacion(reprogramacion))
 
-    if {"estado", "id_etapa"} & cambios.keys():
+    if {"estado", "id_etapa", "horas_asignadas"} & cambios.keys():
         await avance_service.recalcular(db, proyecto, por_tareas=True)
     await bloqueo_service.sincronizar_dependencias(db)
     await db.commit()
     return await _leer_una(db, id_tarea)
 
 
-async def _actualizar_recurrente(db: AsyncSession, actor: Actor, tarea: Tarea, data: TareaUpdate) -> TareaRead:
-    """La tarea de un periodo la edita su responsable, el Gerente de su departamento o el Administrador. Sin etapa ni
-    dependencias: el resto de las reglas (estado, horas reales, fechas, bitácora) son las mismas."""
+async def _actualizar_operacion(db: AsyncSession, actor: Actor, tarea: Tarea, data: TareaUpdate) -> TareaRead:
+    """La tarea de un periodo o un soporte la edita su responsable, el Gerente de su departamento o el Administrador. Sin
+    etapa ni dependencias: el resto de las reglas (estado, horas reales, fechas, bitácora) son las mismas."""
     exigir(recurrente_service.gestiona_persona(actor, tarea.usuario), recurrente_service.MSG_GESTION)
     cambios = data.model_dump(exclude_unset=True, exclude={"motivo_cambio", "id_bloqueo_causa"})
     if cambios.get("id_etapa") is not None or cambios.pop("dependencias", None) or cambios.get("id_proveedor") is not None:
-        raise BusinessRuleError("Una tarea recurrente no tiene etapa, dependencias ni proveedor")
+        raise BusinessRuleError("Las tareas de operación no tienen etapa, dependencias ni proveedor")
     cambios.pop("id_etapa", None)
     cambios.pop("id_proveedor", None)
+    if not tarea.soporte and (cambios.pop("id_empresa", None) is not None or cambios.pop("id_area", None) is not None):
+        raise BusinessRuleError("La empresa atendida y el área solo aplican a los soportes")
+    if tarea.soporte and {"id_empresa", "id_area"} & cambios.keys():
+        if "id_empresa" in cambios and cambios["id_empresa"] is None:
+            raise BusinessRuleError("Indica la empresa atendida")
+        empresa = cambios.get("id_empresa", tarea.id_empresa)
+        # Al cambiar de empresa sin indicar área, se quita la anterior (era de la otra empresa).
+        if "id_empresa" in cambios and "id_area" not in cambios and empresa != tarea.id_empresa:
+            cambios["id_area"] = None
+        await validar_empresa_area(db, empresa, cambios.get("id_area", tarea.id_area))
     for campo in ("titulo", "id_usuario", "horas_asignadas", "fecha_inicio", "fecha_fin", "estado"):
         if campo in cambios and cambios[campo] is None:
             raise BusinessRuleError(f"{campo} no puede ser nulo")
@@ -611,12 +653,14 @@ async def _actualizar_recurrente(db: AsyncSession, actor: Actor, tarea: Tarea, d
 
 async def eliminar_tarea(db: AsyncSession, actor: Actor, id_tarea: int) -> None:
     tarea = await _obtener(db, id_tarea)
-    if tarea.id_recurrente is not None:
-        # Quitar la tarea de un periodo (p. ej. un día que no aplica); la plantilla no la vuelve a generar.
+    if tarea.id_proyecto is None:
+        # Quitar la tarea de un periodo (p. ej. un día que no aplica; la plantilla no la vuelve a generar) o un soporte
+        # (con sus horas registradas).
         exigir(recurrente_service.gestiona_persona(actor, tarea.usuario), recurrente_service.MSG_GESTION)
         auditoria_service.registrar(
-            db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion="baja",
-            resumen=f"Eliminó la tarea «{tarea.titulo}» del periodo {_f(tarea.periodo)}",
+            db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_proyecto=tarea.id_proyecto, id_usuario_afectado=tarea.id_usuario, accion="baja",
+            resumen=f"Eliminó el soporte «{tarea.titulo}»" if tarea.soporte
+            else f"Eliminó la tarea «{tarea.titulo}» del periodo {_f(tarea.periodo)}",
         )
         await db.delete(tarea)
         await db.commit()
@@ -627,7 +671,7 @@ async def eliminar_tarea(db: AsyncSession, actor: Actor, id_tarea: int) -> None:
         db, list(await db.scalars(select(HitoEntregable.id_hito).where(HitoEntregable.id_tarea == tarea.id_tarea)))
     )
     auditoria_service.registrar(
-        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion="baja",
+        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_proyecto=tarea.id_proyecto, id_usuario_afectado=tarea.id_usuario, accion="baja",
         resumen=f"Eliminó la tarea «{tarea.titulo}»",
     )
     await bloqueo_service.quitar_de_tarea(db, tarea)
@@ -645,14 +689,14 @@ async def _reprogramar(
     causó (opcional) debe ser de la tarea."""
     if (antes["fecha_inicio"], antes["fecha_fin"]) == (tarea.fecha_inicio, tarea.fecha_fin):
         if id_bloqueo is not None:
-            raise BusinessRuleError("El bloqueo causante solo se indica al cambiar las fechas")
+            raise BusinessRuleError("La pausa causante solo se indica al cambiar las fechas")
         return None
     if tarea.fecha_fin > antes["fecha_fin"] and not motivo:
         raise BusinessRuleError("Indica el motivo del retraso de la fecha límite (motivo_cambio)")
     if id_bloqueo is not None:
         bloqueo = await db.get(BloqueoInterrupcion, id_bloqueo)
         if bloqueo is None or bloqueo.id_tarea != tarea.id_tarea:
-            raise BusinessRuleError("El bloqueo causante debe ser uno de los bloqueos de esta tarea")
+            raise BusinessRuleError("La pausa causante debe ser una de las pausas de esta tarea")
     config = await configuracion_service.obtener(db)
     rep = ReprogramacionTarea(
         id_tarea=tarea.id_tarea, id_actor=actor.id_usuario, actor_nombre=actor.nombre,
@@ -666,7 +710,7 @@ async def _reprogramar(
 def _nota_reprogramacion(rep: ReprogramacionTarea | None) -> str | None:
     if rep is None or not (rep.motivo or rep.id_bloqueo):
         return None
-    return f"Motivo: {rep.motivo or 'sin detalle'}" + (" (por un bloqueo)" if rep.id_bloqueo else "")
+    return f"Motivo: {rep.motivo or 'sin detalle'}" + (" (por una pausa)" if rep.id_bloqueo else "")
 
 
 async def nueva_linea_base(db: AsyncSession, actor: Actor, id_tarea: int, data: LineaBaseIn) -> TareaRead:
@@ -674,7 +718,7 @@ async def nueva_linea_base(db: AsyncSession, actor: Actor, id_tarea: int, data: 
     mide desde aquí; el cambio queda en el historial de reprogramaciones y en la bitácora."""
     tarea = await _obtener(db, id_tarea)
     if tarea.id_proyecto is None:
-        raise BusinessRuleError("Las tareas recurrentes no tienen línea base")
+        raise BusinessRuleError("Las tareas de operación no tienen línea base")
     proyecto = await _proyecto_abierto(db, tarea.id_proyecto)
     exigir(_gestiona(actor, proyecto), MSG_GESTION)
     config = await configuracion_service.obtener(db)
@@ -685,7 +729,7 @@ async def nueva_linea_base(db: AsyncSession, actor: Actor, id_tarea: int, data: 
         fin_antes=base_fin, fin_despues=tarea.fecha_fin, dias_habiles=calendario.dias_habiles_entre(config, base_fin, tarea.fecha_fin),
     ))
     auditoria_service.registrar(
-        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_usuario_afectado=tarea.id_usuario, accion="edicion",
+        db, actor, entidad="tarea", id_entidad=tarea.id_tarea, id_proyecto=tarea.id_proyecto, id_usuario_afectado=tarea.id_usuario, accion="edicion",
         resumen=f"Nueva línea base: fecha límite original {_f(base_fin)} → {_f(tarea.fecha_fin)} · Motivo: {data.motivo}",
     )
     tarea.fecha_inicio_base, tarea.fecha_fin_base = tarea.fecha_inicio, tarea.fecha_fin

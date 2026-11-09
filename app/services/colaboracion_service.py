@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BusinessRuleError, NotFoundError
 from app.core.security import Actor, exigir
+from app.models.demanda import AvisoSolicitud, SolicitudDemanda
 from app.models.equipo import Bitacora
 from app.models.operacion import ComentarioTarea, Mencion, Tarea
 from app.models.organizacion import Usuario
@@ -135,7 +136,7 @@ async def conteo_comentarios(db: AsyncSession, ids_tareas: list[int]) -> dict[in
     return dict(filas.all())
 
 
-# ---------- Notificaciones (menciones) ----------
+# ---------- Notificaciones (menciones y avisos de solicitudes) ----------
 async def notificaciones(db: AsyncSession, actor: Actor, *, solo_no_leidas: bool = False, limit: int = 30) -> Notificaciones:
     if actor.id_usuario is None:
         return Notificaciones(no_leidas=0, items=[])
@@ -161,7 +162,28 @@ async def notificaciones(db: AsyncSession, actor: Actor, *, solo_no_leidas: bool
         )
         for m, c, t, p in await db.execute(stmt)
     ]
-    return Notificaciones(no_leidas=no_leidas or 0, items=items)
+    no_leidos = await db.scalar(
+        select(func.count()).where(AvisoSolicitud.id_usuario == actor.id_usuario, AvisoSolicitud.leida.is_(False))
+    )
+    stmt = (
+        select(AvisoSolicitud, SolicitudDemanda, Usuario.nombre)
+        .join(SolicitudDemanda, SolicitudDemanda.id_solicitud == AvisoSolicitud.id_solicitud)
+        .join(Usuario, Usuario.id_usuario == SolicitudDemanda.id_usuario_solicitante)
+        .where(AvisoSolicitud.id_usuario == actor.id_usuario)
+        .order_by(SolicitudDemanda.fecha_solicitud.desc())
+        .limit(limit)
+    )
+    if solo_no_leidas:
+        stmt = stmt.where(AvisoSolicitud.leida.is_(False))
+    items += [
+        Notificacion(
+            id_aviso=a.id_aviso, leida=a.leida, fecha=s.fecha_solicitud, autor_nombre=autor, texto=s.titulo,
+            id_solicitud=s.id_solicitud,
+        )
+        for a, s, autor in await db.execute(stmt)
+    ]
+    items.sort(key=lambda n: n.fecha, reverse=True)
+    return Notificaciones(no_leidas=(no_leidas or 0) + (no_leidos or 0), items=items[:limit])
 
 
 async def marcar_leidas(db: AsyncSession, actor: Actor, id_mencion: int | None = None) -> None:
@@ -175,4 +197,19 @@ async def marcar_leidas(db: AsyncSession, actor: Actor, id_mencion: int | None =
             raise NotFoundError(f"Notificación con id {id_mencion} no existe")
         stmt = stmt.where(Mencion.id_mencion == id_mencion)
     await db.execute(stmt.values(leida=True, fecha_leida=datetime.now(UTC)))
+    if id_mencion is None:
+        await db.execute(
+            update(AvisoSolicitud)
+            .where(AvisoSolicitud.id_usuario == actor.id_usuario, AvisoSolicitud.leida.is_(False))
+            .values(leida=True, fecha_leida=datetime.now(UTC))
+        )
     await db.commit()
+
+
+async def marcar_aviso_leido(db: AsyncSession, actor: Actor, id_aviso: int) -> None:
+    aviso = await db.get(AvisoSolicitud, id_aviso)
+    if aviso is None or aviso.id_usuario != actor.id_usuario:
+        raise NotFoundError(f"Notificación con id {id_aviso} no existe")
+    if not aviso.leida:
+        aviso.leida, aviso.fecha_leida = True, datetime.now(UTC)
+        await db.commit()

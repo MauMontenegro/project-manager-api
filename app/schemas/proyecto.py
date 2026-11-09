@@ -22,7 +22,6 @@ class ProyectoBase(BaseModel):
     problema_oportunidad: str = ""
     alcance: str = ""
     fuera_de_alcance: str = ""
-    fecha_inicio: date | None = None
     fecha_tentativa: date | None = None
     fecha_comprometida: date | None = None
     horas_presupuestadas: Decimal | None = Field(
@@ -85,7 +84,7 @@ class ProyectoCreate(ProyectoBase):
     )
     etiquetas: list[int] = Field(default_factory=list, description="Ids de etiquetas de sus departamentos")
     id_equipo_trabajo: int | None = Field(default=None, description="Equipo de trabajo (opcional); los subproyectos lo heredan")
-    id_solicitud: int | None = None
+    id_solicitud: int | None = Field(default=None, description="Obligatorio: la solicitud que se aprueba")
     empresas_impactadas: list[EmpresaImpactadaIn] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -114,7 +113,6 @@ class ProyectoUpdate(BaseModel):
     objetivo: str | None = Field(default=None, min_length=1)
     alcance: str | None = Field(default=None, description='"" lo deja sin definir')
     fuera_de_alcance: str | None = Field(default=None, description='"" lo deja sin definir')
-    fecha_inicio: date | None = None
     fecha_tentativa: date | None = None
     fecha_comprometida: date | None = None
     horas_presupuestadas: Decimal | None = Field(
@@ -177,6 +175,8 @@ class SubproyectoRead(ProyectoBase):
     etapa_actual: str | None
     estado_proyecto: EstadoProyecto
     porcentaje_avance: Decimal
+    fecha_registro: date
+    fecha_inicio: date | None
     fecha_real_cierre: date | None
     horas_presupuestadas_manual: bool
     semaforo: Semaforo
@@ -184,6 +184,9 @@ class SubproyectoRead(ProyectoBase):
     semaforo_costo: Semaforo | None = None
     semaforo_costo_motivo: str | None = None
     fecha_proyectada: date | None = None
+    fecha_inicio_tareas: date | None = Field(
+        default=None, description="Inicio de la primera tarea (en un conjunto, de toda su familia); nulo sin tareas"
+    )
     fecha_plan_inicial: date | None = Field(
         default=None, description="Fin de la última tarea en la primera versión del plan (línea base v1); sin ella, del plan actual"
     )
@@ -248,8 +251,7 @@ class EtapaRead(BaseModel):
 
 class AsignacionCreate(BaseModel):
     id_usuario: int
-    id_etapa: int
-    perfil_requerido: str = Field(min_length=1, max_length=100, description="Rol desempeñado en la etapa")
+    perfil_requerido: str = Field(min_length=1, max_length=100, description="Rol desempeñado en el proyecto")
 
 
 class AsignacionRead(BaseModel):
@@ -258,10 +260,9 @@ class AsignacionRead(BaseModel):
     id_asignacion: int
     id_proyecto: int
     id_usuario: int
-    id_etapa: int
     perfil_requerido: str
     horas_en_tareas: Decimal = Decimal(0)
-    """Horas estimadas de las tareas de la persona en esa etapa (todas, incluidas las finalizadas)."""
+    """Horas estimadas de las tareas de la persona en el proyecto (todas, incluidas las finalizadas)."""
 
 
 class CostoColaborador(BaseModel):

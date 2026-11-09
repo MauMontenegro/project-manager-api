@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Integer, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Integer, ForeignKey, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -53,3 +53,20 @@ class SolicitudDemanda(Base):
     empresa: Mapped[Empresa] = relationship(back_populates="solicitudes")
     area: Mapped[Area] = relationship(back_populates="solicitudes")
     proyecto: Mapped[Proyecto | None] = relationship(back_populates="solicitud", uselist=False)
+
+
+class AvisoSolicitud(Base):
+    """Aviso a un Gerente o Administrador de que hay una solicitud por evaluar: es su notificación (leída o no)."""
+
+    __tablename__ = "aviso_solicitud"
+    __table_args__ = (UniqueConstraint("id_solicitud", "id_usuario", name="uq_aviso_solicitud_usuario"),)
+
+    id_aviso: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id_solicitud: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("solicitud_demanda.id_solicitud", ondelete="CASCADE", onupdate="CASCADE"), index=True
+    )
+    id_usuario: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("usuario.id_usuario", ondelete="CASCADE", onupdate="CASCADE"), index=True
+    )
+    leida: Mapped[bool] = mapped_column(default=False, server_default="false")
+    fecha_leida: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

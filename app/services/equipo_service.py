@@ -1,14 +1,15 @@
 """Catálogos del Equipo (puestos, skills), ausencias y asignaciones por persona."""
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, NotFoundError
 from app.core.security import Actor, exigir
+from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.enums import EstadoEtapa, EstadoProyecto
 from app.models.equipo import Ausencia, Skill, UsuarioSkill
-from app.models.operacion import EtapaProyecto, Tarea
+from app.models.operacion import Tarea
 from app.models.organizacion import Puesto, Usuario
 from app.models.proyecto import Proyecto
 from app.models.tablas_uniones import AsignacionRecurso
@@ -186,18 +187,27 @@ async def eliminar_ausencia(db: AsyncSession, actor: Actor, id_ausencia: int) ->
 
 # ---------- Asignaciones de una persona ----------
 async def asignaciones_de_persona(db: AsyncSession, actor: Actor, id_usuario: int) -> list[AsignacionPersonaRead]:
+    return await _asignaciones(db, actor, id_usuario, visibilidad.condicion(actor))
+
+
+async def asignaciones_abiertas_de_candidato(db: AsyncSession, actor: Actor, id_usuario: int) -> list[AsignacionPersonaRead]:
+    """Proyectos abiertos de la persona, de cualquier departamento, para decidir si conviene asignarla: quien la consulta
+    ya debió acreditar que puede asignar en un proyecto. No respeta la visibilidad; no usar en otras lecturas."""
+    return await _asignaciones(db, actor, id_usuario, Proyecto.estado_proyecto.not_in([e.value for e in ESTADOS_FINALES]))
+
+
+async def _asignaciones(db: AsyncSession, actor: Actor, id_usuario: int, condicion: ColumnElement[bool] | None) -> list[AsignacionPersonaRead]:
     usuario = await obtener_usuario(db, id_usuario)
     filas = await db.execute(
-        select(AsignacionRecurso, EtapaProyecto, Proyecto)
-        .join(EtapaProyecto, EtapaProyecto.id_etapa == AsignacionRecurso.id_etapa)
+        select(AsignacionRecurso, Proyecto)
         .join(Proyecto, Proyecto.id_proyecto == AsignacionRecurso.id_proyecto)
-        .where(AsignacionRecurso.id_usuario == id_usuario, *(c for c in [visibilidad.condicion(actor)] if c is not None))
-        .order_by(EtapaProyecto.fecha_inicio_est.desc().nulls_first(), AsignacionRecurso.id_asignacion.desc())
+        .where(AsignacionRecurso.id_usuario == id_usuario, *(c for c in [condicion] if c is not None))
+        .order_by(Proyecto.fecha_inicio.desc().nulls_first(), AsignacionRecurso.id_asignacion.desc())
     )
     costo = usuario.costo_hora if actor.ve_costos else None
     horas = dict(
-        (id_etapa, h) for id_etapa, h in await db.execute(
-            select(Tarea.id_etapa, func.sum(Tarea.horas_asignadas)).where(Tarea.id_usuario == id_usuario).group_by(Tarea.id_etapa)
+        (id_proyecto, h) for id_proyecto, h in await db.execute(
+            select(Tarea.id_proyecto, func.sum(Tarea.horas_asignadas)).where(Tarea.id_usuario == id_usuario).group_by(Tarea.id_proyecto)
         )
     )
     return [
@@ -206,15 +216,12 @@ async def asignaciones_de_persona(db: AsyncSession, actor: Actor, id_usuario: in
             id_proyecto=p.id_proyecto,
             nombre_proyecto=p.nombre_proyecto,
             estado_proyecto=p.estado_proyecto,
-            id_etapa=e.id_etapa,
-            nombre_etapa=e.nombre_etapa,
-            estado_etapa=e.estado_etapa,
-            fecha_inicio_est=e.fecha_inicio_est,
-            fecha_fin_est=e.fecha_fin_est,
+            fecha_inicio=p.fecha_inicio,
+            fecha_fin=p.fecha_comprometida or p.fecha_tentativa,
             perfil_requerido=a.perfil_requerido,
-            horas_en_tareas=horas.get(e.id_etapa, Decimal(0)),
-            vigente=e.estado_etapa not in ESTADOS_ETAPA_SIN_CARGA and p.estado_proyecto not in ESTADOS_PROYECTO_SIN_CARGA,
-            costo_estimado=(horas.get(e.id_etapa, Decimal(0)) * costo).quantize(Decimal("0.01")) if costo is not None else None,
+            horas_en_tareas=horas.get(p.id_proyecto, Decimal(0)),
+            vigente=p.estado_proyecto not in ESTADOS_PROYECTO_SIN_CARGA,
+            costo_estimado=(horas.get(p.id_proyecto, Decimal(0)) * costo).quantize(Decimal("0.01")) if costo is not None else None,
         )
-        for a, e, p in filas
+        for a, p in filas
     ]

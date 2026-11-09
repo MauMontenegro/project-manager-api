@@ -10,7 +10,7 @@ from app.models.enums import CausaRaiz, DepartamentoProyecto, ResponsableOrigen
 from app.schemas.bloqueo import BloqueoCerrar, BloqueoCreate, BloqueoRead, BloqueoUpdate, ResumenBloqueos
 from app.services import bloqueo_service
 
-router = APIRouter(prefix="/bloqueos", tags=["Bloqueos e interrupciones"])
+router = APIRouter(prefix="/bloqueos", tags=["Pausas"])
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 

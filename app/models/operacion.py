@@ -16,11 +16,10 @@ from app.models.enums import CausaRaiz, EstadoEtapa, EstadoHito, EstadoTarea, Re
 from app.models.proyecto import CASCADE_CHILD
 
 if TYPE_CHECKING:
-    from app.models.organizacion import Usuario
+    from app.models.organizacion import Area, Empresa, Usuario
     from app.models.proveedor import Proveedor
     from app.models.recurrente import TareaRecurrente
     from app.models.proyecto import Proyecto
-    from app.models.tablas_uniones import AsignacionRecurso
 
 
 class EtapaProyecto(Base):
@@ -52,7 +51,6 @@ class EtapaProyecto(Base):
     proyecto: Mapped[Proyecto] = relationship(back_populates="etapas")
     hitos: Mapped[list[HitoEntregable]] = relationship(back_populates="etapa", **CASCADE_CHILD)
     bloqueos: Mapped[list[BloqueoInterrupcion]] = relationship(back_populates="etapa", **CASCADE_CHILD)
-    asignaciones: Mapped[list[AsignacionRecurso]] = relationship(back_populates="etapa", **CASCADE_CHILD)
     tareas: Mapped[list[Tarea]] = relationship(back_populates="etapa", **CASCADE_CHILD)
 
 
@@ -154,8 +152,9 @@ class BloqueoInterrupcion(Base):
 class Tarea(Base):
     """Trabajo concreto asignado a una persona. Es de una etapa de proyecto (las `Finalizado` definen el
     avance de su etapa y con él el del proyecto), propia de un proyecto conjunto (coordina a sus subproyectos,
-    en una etapa del conjunto o sin etapa, y no cuenta en su avance) o la tarea de un periodo de una tarea recurrente (operación del
-    día a día, ver recurrente_service)."""
+    en una etapa del conjunto o sin etapa, y no cuenta en su avance), la tarea de un periodo de una tarea recurrente (operación del
+    día a día, ver recurrente_service) o un soporte: un evento no planeado que se registra al ocurrir (ver soporte_service).
+    Las recurrentes y los soportes son la operación: sin proyecto ni etapa."""
 
     __tablename__ = "tarea"
     __table_args__ = (
@@ -164,8 +163,9 @@ class Tarea(Base):
         CheckConstraint("horas_reales IS NULL OR horas_reales >= 0", name="horas_reales_no_negativas"),
         CheckConstraint("fecha_fin IS NULL OR fecha_inicio IS NULL OR fecha_fin >= fecha_inicio", name="fechas_validas"),
         CheckConstraint(
-            "(id_recurrente IS NULL AND id_proyecto IS NOT NULL AND periodo IS NULL)"
-            " OR (id_recurrente IS NOT NULL AND id_proyecto IS NULL AND id_etapa IS NULL AND periodo IS NOT NULL)",
+            "(NOT soporte AND id_recurrente IS NULL AND id_proyecto IS NOT NULL AND periodo IS NULL)"
+            " OR (NOT soporte AND id_recurrente IS NOT NULL AND id_proyecto IS NULL AND id_etapa IS NULL AND periodo IS NOT NULL)"
+            " OR (soporte AND id_recurrente IS NULL AND id_proyecto IS NULL AND id_etapa IS NULL AND periodo IS NULL)",
             name="origen_valido",
         ),
         UniqueConstraint("id_recurrente", "periodo", name="uq_tarea_recurrente_periodo"),
@@ -188,6 +188,14 @@ class Tarea(Base):
         BigInteger, ForeignKey("tarea_recurrente.id_recurrente", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
     periodo: Mapped[date | None] = mapped_column(Date)
+    # Soporte: la empresa atendida (del catálogo) y, opcional, una de sus áreas.
+    soporte: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    id_empresa: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("empresa.id_empresa", ondelete="SET NULL", onupdate="CASCADE"), index=True
+    )
+    id_area: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("area.id_area", ondelete="SET NULL", onupdate="CASCADE")
+    )
     id_usuario: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("usuario.id_usuario", ondelete="RESTRICT", onupdate="CASCADE"), index=True
     )
@@ -215,6 +223,8 @@ class Tarea(Base):
     recurrente: Mapped[TareaRecurrente | None] = relationship(back_populates="tareas")
     usuario: Mapped[Usuario] = relationship()
     proveedor: Mapped[Proveedor | None] = relationship()
+    empresa: Mapped[Empresa | None] = relationship()
+    area: Mapped[Area | None] = relationship()
     comentarios: Mapped[list[ComentarioTarea]] = relationship(back_populates="tarea", **CASCADE_CHILD)
     hitos: Mapped[list[HitoEntregable]] = relationship(back_populates="tarea", **CASCADE_CHILD)
     bloqueos: Mapped[list[BloqueoInterrupcion]] = relationship(

@@ -30,6 +30,14 @@ services:
       SESION_HORAS: ${SESION_HORAS:-12}
       ASISTENTE_URL: ${ASISTENTE_URL:-}
       ASISTENTE_CLAVE: ${ASISTENTE_CLAVE:-}
+      DOCUMENTOS_BUCKET: ${DOCUMENTOS_BUCKET:-}
+      DOCUMENTOS_PROYECTO_GCP: ${DOCUMENTOS_PROYECTO_GCP:-}
+      DOCUMENTOS_REGION: ${DOCUMENTOS_REGION:-us-central1}
+      DOCUMENTOS_MAX_MB: ${DOCUMENTOS_MAX_MB:-50}
+      DOCUMENTOS_MODO: ${DOCUMENTOS_MODO:-auto}
+    # Credenciales de Google de tu sesión local (`gcloud auth application-default login`) para el bucket de documentos.
+    volumes:
+      - ${HOME}/.config/gcloud:/home/appuser/.config/gcloud:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

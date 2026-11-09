@@ -6,8 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import CurrentActor
 from app.models.enums import EstadoTarea
-from app.schemas.tarea import LineaBaseIn, ReprogramacionRead, TareaCreate, TareaRead, TareaUpdate
-from app.services import tarea_service, visibilidad
+from app.schemas.tarea import LineaBaseIn, ReprogramacionRead, SoporteCreate, TareaCreate, TareaRead, TareaUpdate
+from app.services import soporte_service, tarea_service, visibilidad
 
 router = APIRouter(tags=["Tareas"])
 
@@ -26,10 +26,18 @@ async def listar_tareas_proyecto(
     )
 
 
+@router.post("/tareas/soporte", response_model=TareaRead, status_code=status.HTTP_201_CREATED)
+async def registrar_soporte(data: SoporteCreate, db: DbSession, actor: CurrentActor):
+    """Registra un soporte (evento no planeado) con las horas que tomó, asentadas en el registro de horas del día en que
+    ocurrió. Para sí mismo, o para alguien de su departamento si es Gerente (cualquiera, el Administrador). Se edita y
+    elimina como cualquier tarea (`PATCH`/`DELETE /tareas/{id}`)."""
+    return await soporte_service.crear(db, actor, data)
+
+
 @router.post("/proyectos/{id_proyecto}/tareas", response_model=TareaRead, status_code=status.HTTP_201_CREATED)
 async def crear_tarea(id_proyecto: int, data: TareaCreate, db: DbSession, actor: CurrentActor):
     """Crea una tarea para una persona del proyecto. Solo el líder, el Gerente de su departamento o el Administrador.
-    En un conjunto es una tarea propia (etapa opcional, del conjunto) que no cuenta en el avance."""
+    En un conjunto es una tarea propia (etapa opcional, del conjunto) que cuenta en su avance por sus horas."""
     return await tarea_service.crear_tarea(db, actor, id_proyecto, data)
 
 

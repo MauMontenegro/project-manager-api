@@ -24,7 +24,7 @@ class BloqueoCreate(BaseModel):
     @model_validator(mode="after")
     def validar(self) -> "BloqueoCreate":
         if self.id_tarea is None and (self.id_proyecto is None or self.id_etapa is None):
-            raise ValueError("Indica la tarea bloqueada o, si no afecta a una tarea, el proyecto y la etapa")
+            raise ValueError("Indica la tarea pausada o, si no afecta a una tarea, el proyecto y la etapa")
         if self.causa_raiz == CausaRaiz.DEPENDENCIA_INTERNA:
             raise ValueError("Las esperas por dependencias internas las registra el sistema automáticamente")
         if self.fecha_inicio_bloqueo and self.fecha_fin_bloqueo and self.fecha_fin_bloqueo < self.fecha_inicio_bloqueo:
@@ -56,7 +56,7 @@ class BloqueoRead(BaseModel):
     nombre_etapa: str | None
     id_tarea: int | None
     titulo_tarea: str | None
-    id_usuario_tarea: int | None = Field(description="Persona asignada a la tarea (puede reportar y cerrar sus bloqueos)")
+    id_usuario_tarea: int | None = Field(description="Persona asignada a la tarea (puede reportar y cerrar sus pausas)")
     nombre_usuario_tarea: str | None
     causa_raiz: CausaRaiz
     responsable_origen: ResponsableOrigen
@@ -69,8 +69,8 @@ class BloqueoRead(BaseModel):
     reportado_por_nombre: str | None
     fecha_inicio_bloqueo: datetime
     fecha_fin_bloqueo: datetime | None
-    dias_impacto: Decimal = Field(description="Días hábiles bloqueado (si sigue abierto, hasta ahora)")
-    horas_impacto: Decimal = Field(description="Horas hábiles bloqueado (si sigue abierto, hasta ahora)")
+    dias_impacto: Decimal = Field(description="Días hábiles en pausa (si sigue abierta, hasta ahora)")
+    horas_impacto: Decimal = Field(description="Horas hábiles en pausa (si sigue abierta, hasta ahora)")
 
 
 class ConteoTiempo(BaseModel):
@@ -105,9 +105,9 @@ class DesgloseDesfase(BaseModel):
 
     total: int
     por_bloqueo: list[ConteoTiempo] = Field(
-        description="Días que se movieron fechas límite por un bloqueo, por su origen (`bloqueos`: cuántas reprogramaciones)"
+        description="Días que se movieron fechas límite por una pausa, por su origen (`bloqueos`: cuántas reprogramaciones)"
     )
-    reprogramado_sin_bloqueo: int = Field(description="Días que se movieron fechas límite sin atribuirlo a un bloqueo")
+    reprogramado_sin_bloqueo: int = Field(description="Días que se movieron fechas límite sin atribuirlo a una pausa")
     ejecucion: int = Field(
         description="Días entre la fecha límite vigente y el término real (o hoy, si ya venció); negativo si terminó antes"
     )
@@ -118,7 +118,7 @@ class ResumenBloqueos(BaseModel):
     abiertos_automaticos: int
     compromisos_vencidos: int
     bloqueos_periodo: int
-    dias_bloqueo: Decimal = Field(description="Suma por tarea de los días hábiles bloqueada (bloqueos unidos)")
+    dias_bloqueo: Decimal = Field(description="Suma por tarea de los días hábiles en pausa (pausas unidas)")
     horas_bloqueo: Decimal
     promedio_resolucion_dias: Decimal | None
     tareas_bloqueadas: int

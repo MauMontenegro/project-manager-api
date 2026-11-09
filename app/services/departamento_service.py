@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import Actor, exigir
-from app.models.ciclo_vida import FASES_CONJUNTO, MACRO_ETAPAS, normalizar_estados
+from app.models.ciclo_vida import FASES_CONJUNTO, MACRO_ETAPAS, estados_etapa
 from app.models.departamento import Etiqueta, PlantillaEtapa, PlantillaProyecto
 from app.models.enums import AmbitoPlantilla, DepartamentoProyecto
 from app.models.proyecto import Proyecto
@@ -41,7 +41,7 @@ def _etapas(departamento: str, etapas: list[PlantillaEtapaIn]) -> list[Plantilla
     return [
         PlantillaEtapa(
             departamento=departamento, orden=i, nombre=e.nombre, descripcion=e.descripcion or None,
-            estados_permitidos=normalizar_estados(e.estados_permitidos, i, total),
+            estados_permitidos=estados_etapa(i, total, conjunto=departamento == AmbitoPlantilla.GENERAL.value),
         )
         for i, e in enumerate(etapas, start=1)
     ]
@@ -52,12 +52,12 @@ def _etapas_iniciales(ambito: AmbitoPlantilla) -> list[PlantillaEtapa]:
         total = len(FASES_CONJUNTO)
         return [
             PlantillaEtapa(departamento=ambito.value, orden=i, nombre=nombre, descripcion=descripcion,
-                           estados_permitidos=normalizar_estados([], i, total))
+                           estados_permitidos=estados_etapa(i, total, conjunto=True))
             for i, (nombre, descripcion) in enumerate(FASES_CONJUNTO, start=1)
         ]
     return [
         PlantillaEtapa(departamento=ambito.value, orden=m.orden, nombre=m.nombre.value, descripcion=m.descripcion,
-                       estados_permitidos=[e.value for e in m.estados])
+                       estados_permitidos=estados_etapa(m.orden, len(MACRO_ETAPAS)))
         for m in MACRO_ETAPAS
     ]
 

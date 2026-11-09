@@ -32,6 +32,7 @@ class FilaSemanaHoras(BaseModel):
     id_proyecto: int | None
     nombre_proyecto: str | None
     recurrente: bool
+    soporte: bool = False
     estado: str
     horas_asignadas: Decimal
     horas_registradas: Decimal = Field(description="Total registrado en la tarea (todas las semanas)")
@@ -47,6 +48,38 @@ class SemanaHoras(BaseModel):
     filas: list[FilaSemanaHoras]
     total: Decimal
     capacidad: Decimal = Field(description="Capacidad semanal de la persona")
+
+
+class DiaResumen(BaseModel):
+    fecha: date
+    horas: Decimal = Field(description="Registradas ese día")
+    jornada: Decimal = Field(description="Horas de jornada del calendario laboral (0 si no es hábil)")
+
+
+class TareaResumen(BaseModel):
+    id_tarea: int
+    titulo: str
+    tipo: str = Field(description="Proyecto, Recurrente o Soporte")
+    id_proyecto: int | None
+    nombre_proyecto: str | None
+    nombre_empresa: str | None = Field(description="Empresa atendida, en los soportes")
+    estado: str
+    horas: Decimal = Field(description="Registradas en el periodo")
+    fecha_finalizacion: datetime | None
+    finalizada_en_periodo: bool
+
+
+class ResumenHoras(BaseModel):
+    """Lo trabajado por una persona en un periodo: horas por día y por tarea, y las tareas que terminó."""
+
+    id_usuario: int
+    desde: date
+    hasta: date
+    total: Decimal
+    capacidad: Decimal = Field(description="Capacidad de la persona en todo el periodo (prorrateada por jornada)")
+    capacidad_a_hoy: Decimal = Field(description="Capacidad del periodo hasta hoy")
+    dias: list[DiaResumen]
+    tareas: list[TareaResumen] = Field(description="Con horas en el periodo o finalizadas en él; más horas primero")
 
 
 class CeldaHoras(BaseModel):
@@ -291,7 +324,7 @@ class RiesgoUpdate(BaseModel):
 
 
 class MaterializarIn(BaseModel):
-    id_tarea: int | None = Field(default=None, description="Tarea que se bloquea; sin ella, el bloqueo es del proyecto")
+    id_tarea: int | None = Field(default=None, description="Tarea que se pausa; sin ella, la pausa es del proyecto")
     causa_raiz: CausaRaiz
     responsable_origen: ResponsableOrigen
     descripcion: str | None = None

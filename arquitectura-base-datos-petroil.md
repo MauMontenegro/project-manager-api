@@ -75,7 +75,7 @@ Entidades cuyo significado e identificación presuponen la existencia de una ent
 ### 2.3. Entidades Asociativas / Relacionales (Junction Tables)
 Resuelven la interconexión Muchos-a-Muchos ($M:N$) entre entidades principales.
 
-*   **AsignacionRecurso**: Conecta usuarios técnicos con etapas de proyectos especificando esfuerzo y utilización.
+*   **AsignacionRecurso**: Conecta usuarios técnicos con proyectos e indica su rol.
 *   **ProyectoEmpresaImpactada**: Asocia un proyecto con múltiples empresas beneficiarias.
 *   **ProyectoDependencia**: Relación autorreferenciada que vincula proyectos bloqueantes con proyectos dependientes.
 
@@ -297,17 +297,14 @@ Control explícito de dependencias del cliente interno.
 | `estado_compromiso` | `VARCHAR(50)` | No | `CHECK (estado_compromiso IN ('Pendiente', 'Cumplido', 'Vencido', 'Cancelado'))` | Estatus del compromiso. |
 
 ### 3.15. Tabla Associativa: `asignacion_recurso`
-Resuelve la relación Muchos-a-Muchos ($M:N$) entre `usuario` y `etapa_proyecto`.
+Resuelve la relación Muchos-a-Muchos ($M:N$) entre `usuario` y `proyecto`.
 
 | Campo | Tipo de Dato | Nulo | Clave / Restricción | Descripción |
 | :--- | :--- | :---: | :--- | :--- |
 | `id_asignacion` | `BIGINT` | No | `PK` | Identificador de la asignación. |
 | `id_usuario` | `BIGINT` | No | `FK -> usuario(id_usuario)` | Recurso técnico asignado. |
-| `id_etapa` | `BIGINT` | No | `FK -> etapa_proyecto(id_etapa)` | Etapa de trabajo asignada. |
-| `id_proyecto` | `BIGINT` | No | `FK -> proyecto(id_proyecto)` | Proyecto contextual. |
-| `perfil_requerido` | `VARCHAR(100)` | No | — | Rol desempeñado en la etapa. |
-| `horas_asignadas` | `NUMERIC(8,2)` | No | `CHECK (horas_asignadas > 0)` | Esfuerzo asignado en horas. |
-| `porcentaje_utilizacion` | `NUMERIC(5,2)` | No | `CHECK (porcentaje_utilizacion BETWEEN 0 AND 100)` | Carga de trabajo en la ventana de tiempo. |
+| `id_proyecto` | `BIGINT` | No | `FK -> proyecto(id_proyecto)` | Proyecto asignado (una vez por persona). |
+| `perfil_requerido` | `VARCHAR(100)` | No | — | Rol desempeñado en el proyecto. |
 
 ### 3.16. Tabla Asociativa: `proyecto_empresa_impactada`
 Resuelve la relación Muchos-a-Muchos ($M:N$) entre `proyecto` y `empresa`.

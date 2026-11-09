@@ -7,11 +7,6 @@ from app.models.enums import AmbitoPlantilla, DepartamentoProyecto, EstadoProyec
 class PlantillaEtapaIn(BaseModel):
     nombre: str = Field(min_length=1, max_length=100)
     descripcion: str | None = None
-    estados_permitidos: list[EstadoProyecto] = Field(
-        default_factory=list,
-        description="Opcionales: En Revisión, Pausado, Cancelado. Activo siempre se permite, "
-        "Sin Iniciar se agrega a la primera etapa y Completado a la última.",
-    )
 
     @field_validator("nombre")
     @classmethod

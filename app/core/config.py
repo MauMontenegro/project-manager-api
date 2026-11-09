@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -54,6 +55,18 @@ class Settings(BaseSettings):
     # la opción no aparece. Redirección autorizada: {API_URL_PUBLICA o http://localhost:8000}/api/v1/calendario/oauth/callback
     GOOGLE_OAUTH_CLIENT_ID: str = ""
     GOOGLE_OAUTH_CLIENT_SECRET: str = ""
+    # Documentos de proyectos y tareas en Cloud Storage. Sin bucket, la sección de documentos no aparece. Ubicación y
+    # proyecto de GCP de cada ambiente: `python -m app.cli.documentos_bucket` crea o ajusta el bucket con estos valores.
+    DOCUMENTOS_BUCKET: str = ""
+    DOCUMENTOS_PROYECTO_GCP: str = ""
+    DOCUMENTOS_REGION: str = "us-central1"
+    DOCUMENTOS_MAX_MB: int = 50
+    # Cómo viajan los archivos (ver almacenamiento): `firmado`, directo al bucket con URLs firmadas (GKE con Workload
+    # Identity); `api`, a través de esta API con las credenciales de la persona (local, sin cuentas de servicio).
+    # `auto` elige según las credenciales de Google.
+    DOCUMENTOS_MODO: Literal["auto", "firmado", "api"] = "auto"
+    # Solo en modo firmado, si las credenciales no son de una cuenta de servicio: la cuenta que firma (vía IAM).
+    DOCUMENTOS_FIRMA_SA: str = ""
     # Solo con AUTH_ENABLED=false: id de la persona del Equipo con la que actúa la sesión local
     # con el rol de acceso de esa persona (cambiándolo se prueba cada perfil). Vacío: "Administrador local", sin persona.
     LOCAL_ID_USUARIO: int | None = None

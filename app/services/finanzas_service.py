@@ -151,12 +151,14 @@ async def costos(db: AsyncSession, proyecto: Proyecto) -> Costos:
 # ---------- Avance esperado e histórico del alcance ----------
 @dataclass
 class _Unidad:
-    """Un proyecto con etapas (el propio o cada subproyecto de un conjunto) y su peso en el alcance."""
+    """Un proyecto con etapas (el propio o cada subproyecto de un conjunto) y su peso en el alcance. En un conjunto,
+    sus tareas generales son una unidad más (`fechas` presente): sin etapas, su plan sale de las fechas de cada tarea."""
 
     proyecto: Proyecto
     etapas: list[EtapaProyecto]
     tareas: list[ponderacion.TareaPeso]
     peso: Decimal
+    fechas: dict[int, tuple[date | None, date | None]] | None = None
 
 
 async def _unidades(db: AsyncSession, proyecto: Proyecto) -> list[_Unidad]:
@@ -177,10 +179,21 @@ async def _unidades(db: AsyncSession, proyecto: Proyecto) -> list[_Unidad]:
     for id_proyecto, t in await tareas_ponderables(db, ids):
         tareas[id_proyecto].append(t)
     con_horas = all(h.horas_presupuestadas for h in hijos)
-    return [
+    unidades = [
         _Unidad(h, etapas[h.id_proyecto], tareas[h.id_proyecto], Decimal(h.horas_presupuestadas) if con_horas else Decimal(1))
         for h in hijos
     ]
+    if proyecto.es_conjunto:
+        from app.services import conjunto_service
+
+        generales = await conjunto_service.tareas_generales(db, proyecto.id_proyecto)
+        _, peso = conjunto_service.peso_generales(hijos, generales)
+        if peso:
+            fechas = {i: (a, b) for i, a, b in await db.execute(
+                select(Tarea.id_tarea, Tarea.fecha_inicio, Tarea.fecha_fin).where(Tarea.id_proyecto == proyecto.id_proyecto)
+            )}
+            unidades.append(_Unidad(proyecto, [], generales, peso, fechas))
+    return unidades
 
 
 def _promedio(valores: list[tuple[Decimal | None, Decimal]]) -> Decimal | None:
@@ -189,8 +202,33 @@ def _promedio(valores: list[tuple[Decimal | None, Decimal]]) -> Decimal | None:
     return sum((v * w for v, w in utiles), CERO) / total if utiles and total else None
 
 
+def _esperado_generales(u: _Unidad, dia: date, config: ConfiguracionLaboral) -> Decimal | None:
+    """Lo que deberían llevar las generales: cada tarea avanza por días hábiles entre su inicio y su fin."""
+    fechas = u.fechas or {}
+    pesos = ponderacion.pesos_tareas(u.tareas)
+    total, con_fechas = CERO, False
+    for t in u.tareas:
+        inicio, fin = fechas.get(t.id_tarea, (None, None))
+        inicio, fin = inicio or fin, fin or inicio
+        if inicio is None or fin is None:
+            continue
+        con_fechas = True
+        if dia >= fin:
+            fraccion = Decimal(1)
+        elif dia < inicio:
+            fraccion = CERO
+        else:
+            dias = calendario.dias_habiles_entre(config, inicio, fin)
+            fraccion = Decimal(calendario.dias_habiles_entre(config, inicio, dia)) / dias if dias > 0 else Decimal(1)
+        total += pesos[t.id_tarea] * fraccion
+    return total * 100 if con_fechas else None
+
+
 def _esperado(unidades: list[_Unidad], dia: date, config: ConfiguracionLaboral) -> Decimal | None:
-    return _promedio([(semaforo_service.avance_esperado(u.etapas, dia, config), u.peso) for u in unidades])
+    return _promedio([
+        (_esperado_generales(u, dia, config) if u.fechas is not None else semaforo_service.avance_esperado(u.etapas, dia, config), u.peso)
+        for u in unidades
+    ])
 
 
 def _orden_actual(u: _Unidad) -> int:
@@ -217,7 +255,7 @@ async def _finalizaciones(db: AsyncSession, unidades: list[_Unidad]) -> dict[int
 
 
 def _avance_en(u: _Unidad, dia: date, inicios: dict[int, date], fines: dict[int, date]) -> Decimal:
-    if u.proyecto.estado_proyecto == EstadoProyecto.COMPLETADO.value and u.proyecto.fecha_real_cierre and dia >= u.proyecto.fecha_real_cierre:
+    if u.fechas is None and u.proyecto.estado_proyecto == EstadoProyecto.COMPLETADO.value and u.proyecto.fecha_real_cierre and dia >= u.proyecto.fecha_real_cierre:
         return Decimal(100)
     estados = {}
     for t in u.tareas:
@@ -225,6 +263,8 @@ def _avance_en(u: _Unidad, dia: date, inicios: dict[int, date], fines: dict[int,
             estados[t.id_tarea] = EstadoTarea.FINALIZADO.value
         elif t.estado != EstadoTarea.PENDIENTE.value and inicios.get(t.id_tarea, dia + timedelta(days=1)) <= dia:
             estados[t.id_tarea] = EstadoTarea.EN_PROGRESO.value
+    if u.fechas is not None:
+        return ponderacion.avance_plano(u.tareas, estados)
     return ponderacion.avance([(e.orden_secuencia, e.horas_estimadas) for e in u.etapas], u.tareas, _orden_actual(u), estados)
 
 
@@ -427,10 +467,16 @@ async def crear_gasto(db: AsyncSession, actor: Actor, id_proyecto: int, data: Ga
 async def actualizar_gasto(db: AsyncSession, actor: Actor, id_proyecto: int, id_gasto: int, data: GastoUpdate) -> GastoRead:
     proyecto = await _gestionable(db, actor, id_proyecto)
     gasto = await _gasto(db, id_proyecto, id_gasto)
-    for campo, valor in data.model_dump(exclude_unset=True).items():
+    cambios = data.model_dump(exclude_unset=True)
+    antes = {c: getattr(gasto, c) for c in cambios}
+    for campo, valor in cambios.items():
         if valor is None and campo != "nota":
             raise BusinessRuleError(f"{campo} no puede ser nulo")
         setattr(gasto, campo, valor.value if hasattr(valor, "value") else valor)
+    diff = auditoria_service.diferencias(antes, {c: getattr(gasto, c) for c in cambios})
+    if diff:
+        auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=id_proyecto, accion="edicion", cambios=diff,
+                                    resumen=f"Editó el gasto «{gasto.concepto}»: {', '.join(diff)}")
     await semaforo_service.recalcular(db, proyecto)
     await db.commit()
     return GastoRead.model_validate(gasto)

@@ -47,12 +47,6 @@ class Actor:
     def ve_costos(self) -> bool:
         return self.gestiona_equipo
 
-    def crea_proyectos_en(self, departamento: str | None) -> bool:
-        """Administrador: en cualquiera. Gerente y Líder: en el suyo."""
-        return self.es_admin or (
-            self.rol in (RolSistema.GERENTE, RolSistema.LIDER) and departamento is not None and departamento == self.departamento
-        )
-
     def gestiona_departamento(self, departamento: str | None) -> bool:
         """Administrador: cualquiera. Gerente: solo el suyo (y personas aún sin departamento)."""
         if self.es_admin:
@@ -65,6 +59,16 @@ class Actor:
         if self.es_admin or (self.id_usuario is not None and self.id_usuario == proyecto.lider_id):
             return True
         return not proyecto.es_conjunto and self.gestiona_departamento(proyecto.departamento)
+
+    def edita_proyecto(self, proyecto: Any) -> bool:
+        """Editar el proyecto, moverlo en su ciclo e iniciarlo: quien lo gestiona y, en un conjunto, también los Gerentes
+        de los departamentos que participan. Requiere `subproyectos` ya cargados (`proyecto_service.obtener_proyecto`)."""
+        if self.gestiona_proyecto(proyecto):
+            return True
+        return (
+            proyecto.es_conjunto and self.rol == RolSistema.GERENTE
+            and any(h.departamento == self.departamento for h in proyecto.subproyectos)
+        )
 
 
 ACTOR_LOCAL = Actor(id_usuario=None, nombre="Administrador local", correo=None, rol=RolSistema.ADMINISTRADOR, departamento=None)

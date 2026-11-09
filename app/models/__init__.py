@@ -3,8 +3,9 @@ from app.models.configuracion import ConfiguracionLaboral
 from app.models.control import (
     BeneficioRealizado, GastoProyecto, LeccionAprendida, LineaBaseProyecto, RegistroHoras, ReporteEstatus, Riesgo, SolicitudCambio,
 )
-from app.models.demanda import SolicitudDemanda
+from app.models.demanda import AvisoSolicitud, SolicitudDemanda
 from app.models.departamento import Etiqueta, PlantillaEtapa, PlantillaProyecto
+from app.models.documento import Documento
 from app.models.equipo import Ausencia, Bitacora, Skill, UsuarioSkill
 from app.models.equipo_trabajo import EquipoTrabajo
 from app.models.operacion import (
@@ -13,13 +14,14 @@ from app.models.operacion import (
 )
 from app.models.organizacion import Area, Empresa, Puesto, Usuario
 from app.models.proveedor import ContratoProveedor, PagoProveedor, Proveedor
-from app.models.proyecto import BusinessCase, Proyecto
+from app.models.proyecto import BusinessCase, NotaProyecto, Proyecto
 from app.models.recurrente import TareaRecurrente
 from app.models.reporte import CanalChat, DashboardReporte, EnvioReporte, InformeReporte
 from app.models.tablas_uniones import AsignacionRecurso, ProyectoEmpresaImpactada
 
 __all__ = [
     "Area",
+    "AvisoSolicitud",
     "BeneficioRealizado",
     "GastoProyecto",
     "LeccionAprendida",
@@ -37,6 +39,7 @@ __all__ = [
     "ComentarioTarea",
     "ConexionCalendario",
     "ConfiguracionLaboral",
+    "Documento",
     "ContratoProveedor",
     "DashboardReporte",
     "Empresa",
@@ -47,6 +50,7 @@ __all__ = [
     "HitoEntregable",
     "InformeReporte",
     "Mencion",
+    "NotaProyecto",
     "PagoProveedor",
     "PlantillaEtapa",
     "PlantillaProyecto",

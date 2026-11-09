@@ -68,7 +68,10 @@ class Bitacora(Base):
     """Registro de auditoría append-only: quién cambió qué y cuándo."""
 
     __tablename__ = "bitacora"
-    __table_args__ = (Index("ix_bitacora_entidad", "entidad", "id_entidad"),)
+    __table_args__ = (
+        Index("ix_bitacora_entidad", "entidad", "id_entidad"),
+        Index("ix_bitacora_id_proyecto", "id_proyecto", "fecha"),
+    )
 
     id_bitacora: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
@@ -78,9 +81,12 @@ class Bitacora(Base):
     actor_nombre: Mapped[str] = mapped_column(String(150))
     entidad: Mapped[str] = mapped_column(String(50))
     id_entidad: Mapped[int] = mapped_column(BigInteger)
+    # Proyecto al que pertenece lo cambiado (el proyecto, sus tareas, hitos, notas…), para su historial. Sin llave
+    # foránea: el rastro sobrevive al proyecto. Un disparador impide borrar o reescribir entradas (0039).
+    id_proyecto: Mapped[int | None] = mapped_column(BigInteger)
     # Persona a la que afecta el cambio (para el historial de su ficha).
     id_usuario_afectado: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("usuario.id_usuario", ondelete="CASCADE", onupdate="CASCADE"), index=True
+        BigInteger, ForeignKey("usuario.id_usuario", ondelete="SET NULL", onupdate="CASCADE"), index=True
     )
     accion: Mapped[str] = mapped_column(String(50))
     resumen: Mapped[str] = mapped_column(Text)

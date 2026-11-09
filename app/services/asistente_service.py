@@ -90,7 +90,7 @@ async def senales(db: AsyncSession, actor: Actor) -> SenalesAsistente:
         que = f"«{b.titulo_tarea}»" if b.titulo_tarea else f"la etapa {b.nombre_etapa}"
         lista.append(Senal(
             tipo="bloqueo_abierto", severidad="alta" if alto else "media",
-            titulo=f"{que} bloqueada {b.dias_impacto.normalize():f} día(s) hábiles: {b.causa_raiz}",
+            titulo=f"{que} en pausa {b.dias_impacto.normalize():f} día(s) hábiles: {b.causa_raiz}",
             detalle=(
                 f"{b.nombre_proyecto} · origen {b.responsable_origen}"
                 + (f" · resuelve {b.responsable_resolucion}" if b.responsable_resolucion else "")
@@ -98,7 +98,7 @@ async def senales(db: AsyncSession, actor: Actor) -> SenalesAsistente:
                 + (f" · {b.descripcion}" if b.descripcion else "")
             ),
             id_proyecto=b.id_proyecto, id_tarea=b.id_tarea,
-            enlace=f"/proyectos/{b.id_proyecto}?tab=bloqueos" if b.id_tarea is None else f"/proyectos/{b.id_proyecto}?tarea={b.id_tarea}",
+            enlace=f"/proyectos/{b.id_proyecto}?tab=pausas" if b.id_tarea is None else f"/proyectos/{b.id_proyecto}?tarea={b.id_tarea}",
         ))
 
     # Desfase grande contra el plan original.

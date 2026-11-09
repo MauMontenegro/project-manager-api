@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -84,7 +84,9 @@ class Proyecto(Base):
     etapa_actual: Mapped[str | None] = mapped_column(String(100), index=True)
     estado_proyecto: Mapped[str] = mapped_column(String(50), default=EstadoProyecto.SIN_INICIAR.value, index=True)
     porcentaje_avance: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), server_default="0.00")
-    # Inicio y fin (comprometida o, si no hay, tentativa) delimitan las fechas de las tareas.
+    # Día en que se creó; con el fin es la base del presupuesto automático de horas.
+    fecha_registro: Mapped[date] = mapped_column(Date, default=date.today, server_default=func.current_date())
+    # Inicio real: se fija al iniciar el proyecto (o si arranca solo al moverse una tarea).
     fecha_inicio: Mapped[date | None] = mapped_column(Date)
     fecha_tentativa: Mapped[date | None] = mapped_column(Date)
     fecha_comprometida: Mapped[date | None] = mapped_column(Date)
@@ -156,6 +158,7 @@ class Proyecto(Base):
     empresas_impactadas: Mapped[list[ProyectoEmpresaImpactada]] = relationship(
         back_populates="proyecto", **CASCADE_CHILD
     )
+    notas: Mapped[list[NotaProyecto]] = relationship(back_populates="proyecto", **CASCADE_CHILD)
 
 
 class BusinessCase(Base):
@@ -181,3 +184,25 @@ class BusinessCase(Base):
     supuestos: Mapped[str | None] = mapped_column(Text)
 
     proyecto: Mapped[Proyecto] = relationship(back_populates="business_case")
+
+
+class NotaProyecto(Base):
+    """Nota libre de la PMO sobre el proyecto (acuerdos, contexto, pendientes). Sus cambios quedan en la bitácora."""
+
+    __tablename__ = "nota_proyecto"
+
+    id_nota: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id_proyecto: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("proyecto.id_proyecto", ondelete="CASCADE", onupdate="CASCADE"), index=True
+    )
+    id_autor: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("usuario.id_usuario", ondelete="SET NULL", onupdate="CASCADE")
+    )
+    autor_nombre: Mapped[str] = mapped_column(String(150))
+    texto: Mapped[str] = mapped_column(Text)
+    # Las fijadas se muestran primero.
+    fijada: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    fecha_creacion: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    fecha_edicion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    proyecto: Mapped[Proyecto] = relationship(back_populates="notas")
