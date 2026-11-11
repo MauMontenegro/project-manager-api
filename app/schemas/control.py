@@ -6,7 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.enums import (
-    CategoriaGasto, CategoriaRiesgo, CausaRaiz, DepartamentoProyecto, EstadoCambio, EstadoDemanda, EstadoRiesgo,
+    CategoriaGasto, CategoriaRiesgo, CausaRaiz, Departamento, DepartamentoProyecto, EstadoCambio, EstadoDemanda,
+    EstadoProyecto, EstadoRiesgo,
     EstrategiaRiesgo, PartidaPresupuesto, ResponsableOrigen, Semaforo, TipoCambio, TipoLeccion,
 )
 
@@ -511,6 +512,8 @@ class SolicitudUpdate(BaseModel):
     def sin_en_ejecucion(self) -> "SolicitudUpdate":
         if self.estado_demanda == EstadoDemanda.EN_EJECUCION:
             raise ValueError("«En Ejecución» se asigna al crear un proyecto desde la solicitud")
+        if self.estado_demanda == EstadoDemanda.RETIRADA:
+            raise ValueError("Solo quien registró la solicitud la retira")
         return self
 
 
@@ -532,10 +535,15 @@ class SolicitudRead(BaseModel):
     riesgo_no_hacer: int | None
     alineacion_estrategica: int | None
     puntaje: Decimal | None = Field(description="0–100; nulo si falta algún criterio")
+    faltantes_analisis: list[str] = Field(description="Lo que falta capturar para poder aprobarla; vacío si está completa o ya se resolvió")
     notas_analisis: str | None
     estado_demanda: EstadoDemanda
     fecha_solicitud: datetime
+    departamento_solicitante: Departamento | None = Field(description="Departamento de la DTI de quien la registró")
+    dias_espera: int | None = Field(description="Días hábiles desde su registro, mientras no se resuelve")
     id_proyecto: int | None
+    estado_proyecto: EstadoProyecto | None = None
+    avance_proyecto: Decimal | None = None
 
 
 class MesCapacidad(BaseModel):

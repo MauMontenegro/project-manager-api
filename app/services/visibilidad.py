@@ -1,8 +1,8 @@
 """Qué proyectos (y, con ellos, sus tareas, etapas, asignaciones y bloqueos) puede *consultar* cada rol.
 Modificar sigue sus propias reglas (`Actor.gestiona_*`); esto solo acota la lectura.
 
-- Administrador: todos.
-- Gerente y Líder: los de su departamento (el Gerente, también los que aún no tienen departamento).
+- Administrador y Director: todos.
+- Gerente: los de su departamento y los que aún no tienen departamento.
 - Cualquiera: los que lidera, de los que es Product Owner, en los que está asignado o tiene alguna tarea.
 
 Un proyecto conjunto se ve entero: si alguien ve una parte (el conjunto o uno de sus subproyectos), ve el conjunto y
@@ -35,16 +35,16 @@ def _participa(actor: Actor, p) -> ColumnElement[bool]:
             exists().where(AsignacionRecurso.id_proyecto == p.id_proyecto, AsignacionRecurso.id_usuario == yo),
             exists().where(Tarea.id_proyecto == p.id_proyecto, Tarea.id_usuario == yo),
         ]
-    if actor.rol in (RolSistema.GERENTE, RolSistema.LIDER) and actor.departamento is not None:
-        condiciones.append(p.departamento == actor.departamento.value)
     if actor.rol == RolSistema.GERENTE:
+        if actor.departamento is not None:
+            condiciones.append(p.departamento == actor.departamento.value)
         condiciones.append(and_(p.departamento.is_(None), not_(p.es_conjunto)))
     return or_(*condiciones) if condiciones else false()
 
 
 def condicion(actor: Actor, p=Proyecto) -> ColumnElement[bool] | None:
     """Filtro sobre `p` con los proyectos visibles; `None` si el actor ve todos."""
-    if actor.es_admin:
+    if actor.alcance_total:
         return None
     familia = aliased(Proyecto)
     raiz = lambda x: func.coalesce(x.id_proyecto_padre, x.id_proyecto)  # noqa: E731
@@ -76,7 +76,7 @@ async def exigir_tarea(db: AsyncSession, actor: Actor, id_tarea: int) -> Tarea:
     if tarea is None:
         raise NotFoundError(f"Tarea con id {id_tarea} no existe")
     if tarea.id_proyecto is None:
-        if not (actor.es_admin or recurrente_service.gestiona_persona(actor, await db.get(Usuario, tarea.id_usuario))):
+        if not (actor.alcance_total or recurrente_service.gestiona_persona(actor, await db.get(Usuario, tarea.id_usuario))):
             raise NotFoundError(f"Tarea con id {id_tarea} no existe")
     elif not await puede_ver(db, actor, tarea.id_proyecto):
         raise NotFoundError(f"Tarea con id {id_tarea} no existe")

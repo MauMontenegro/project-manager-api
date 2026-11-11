@@ -38,7 +38,8 @@ class EventoTarea(BaseModel):
 
 
 class Notificacion(BaseModel):
-    """Una mención en una tarea (`id_mencion`) o el aviso de una solicitud por evaluar (`id_aviso`)."""
+    """Una mención en una tarea (`id_mencion`) o el aviso de una solicitud (`id_aviso`): por evaluar o, para quien
+    la registró, aprobada o rechazada (`tipo_aviso`)."""
 
     id_mencion: int | None = None
     id_aviso: int | None = None
@@ -49,6 +50,9 @@ class Notificacion(BaseModel):
     id_tarea: int | None = None
     titulo_tarea: str | None = None
     id_solicitud: int | None = None
+    tipo_aviso: str | None = None
+    # Solo en un aviso de rechazo.
+    motivo: str | None = None
     # Nulos en una tarea recurrente (operación): entonces viene `id_recurrente`.
     id_proyecto: int | None = None
     nombre_proyecto: str | None = None

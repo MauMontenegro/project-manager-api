@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -11,7 +11,10 @@ from app.core.security import Actor, exigir
 from app.models.demanda import SolicitudDemanda
 from app.models.ciclo_vida import ESTADOS_FINALES
 from app.models.departamento import Etiqueta
-from app.models.enums import AmbitoPlantilla, DepartamentoProyecto, EstadoDemanda, EstadoProyecto, Semaforo, TipoRecurso
+from app.models.documento import Documento
+from app.models.enums import (
+    AmbitoPlantilla, DepartamentoProyecto, EstadoDemanda, EstadoProyecto, Semaforo, TipoAvisoSolicitud, TipoRecurso,
+)
 from app.models.operacion import EtapaProyecto, Tarea
 from app.models.organizacion import Area, Empresa, Usuario
 from app.models.proyecto import Proyecto
@@ -191,6 +194,11 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
         raise NotFoundError(f"Solicitud con id {data.id_solicitud} no existe")
     if solicitud.estado_demanda == EstadoDemanda.RECHAZADO.value:
         raise BusinessRuleError("La solicitud está rechazada: reábrela antes de aprobarla")
+    if solicitud.estado_demanda == EstadoDemanda.RETIRADA.value:
+        raise BusinessRuleError("La solicitud fue retirada por quien la registró")
+    # Se aprueba comparándola con el portafolio: sin análisis no hay contra qué compararla.
+    if faltan := demanda_service.faltantes_analisis(solicitud):
+        raise BusinessRuleError(f"Completa el análisis de la solicitud antes de aprobarla: falta {', '.join(faltan)}")
     ya_usada = await db.scalar(select(Proyecto.id_proyecto).where(Proyecto.id_solicitud == data.id_solicitud))
     if ya_usada is not None:
         raise ConflictError(f"La solicitud {data.id_solicitud} ya está asociada al proyecto {ya_usada}")
@@ -226,8 +234,13 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
 
     solicitud.estado_demanda = EstadoDemanda.EN_EJECUCION.value
     await demanda_service.cerrar_avisos(db, solicitud.id_solicitud)
+    await demanda_service.avisar_solicitante(db, solicitud, TipoAvisoSolicitud.APROBADA)
 
     await db.flush()
+    # Los adjuntos de la solicitud pasan a ser documentos del proyecto (del conjunto, si lo es).
+    await db.execute(
+        update(Documento).where(Documento.id_solicitud == solicitud.id_solicitud).values(id_proyecto=proyecto.id_proyecto)
+    )
     auditoria_service.registrar(
         db, actor, entidad="proyecto", id_entidad=proyecto.id_proyecto, accion="alta",
         resumen=f"Creó el proyecto «{proyecto.nombre_proyecto}» al aprobar la solicitud «{solicitud.titulo}»",
@@ -285,7 +298,8 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
             "Las fechas y el presupuesto de un proyecto conjunto se calculan a partir de sus subproyectos"
         )
 
-    if "lider_id" in cambios:
+    if "lider_id" in cambios and cambios["lider_id"] != proyecto.lider_id:
+        exigir(actor.asigna_lider(proyecto), "Solo el Gerente del departamento, el Director o el Administrador asignan al líder")
         await _usuario_activo(db, cambios["lider_id"], "Líder")
 
     if set(CAMPOS_PRODUCT_OWNER) & cambios.keys():  # se reemplazan los cuatro
@@ -306,7 +320,7 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
             if proyecto.id_proyecto_padre is not None:
                 raise BusinessRuleError("El departamento de un subproyecto no se puede cambiar")
             exigir(
-                actor.es_admin or (actor.gestiona_equipo and actor.departamento == nuevo),
+                actor.alcance_total or (actor.gestiona_equipo and actor.departamento == nuevo),
                 f"Solo el Gerente de {nuevo} o el Administrador pueden mover proyectos a ese departamento",
             )
             proyecto.departamento = nuevo
@@ -348,7 +362,11 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
 
 async def _borrar(db: AsyncSession, proyecto: Proyecto) -> None:
     """Borra un proyecto (no conjunto) con todo lo que cuelga de él. Si venía de una solicitud de
-    demanda, esta vuelve a 'Planeado' para poder originar otro proyecto."""
+    demanda, esta vuelve a 'Planeado' para poder originar otro proyecto, con sus adjuntos."""
+    await db.execute(
+        update(Documento).where(Documento.id_proyecto == proyecto.id_proyecto, Documento.id_solicitud.is_not(None))
+        .values(id_proyecto=None, id_tarea=None, id_hito=None)
+    )
     if proyecto.id_solicitud is not None:
         solicitud = await db.get(SolicitudDemanda, proyecto.id_solicitud)
         if solicitud is not None and solicitud.estado_demanda == EstadoDemanda.EN_EJECUCION.value:
@@ -358,7 +376,7 @@ async def _borrar(db: AsyncSession, proyecto: Proyecto) -> None:
 
 async def eliminar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int) -> None:
     """Borrado definitivo con todo lo que cuelga del proyecto. Un conjunto se borra con sus subproyectos."""
-    exigir(actor.es_admin, "Solo el Administrador puede eliminar proyectos")
+    exigir(actor.alcance_total, "Solo el Administrador o el Director pueden eliminar proyectos")
     proyecto = await obtener_proyecto(db, id_proyecto)
     ids = [proyecto.id_proyecto, *(h.id_proyecto for h in proyecto.subproyectos)]
 

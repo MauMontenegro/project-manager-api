@@ -26,7 +26,7 @@ def exigir_gestion(actor: Actor, departamento: str) -> None:
         exigir(actor.gestiona_equipo, "Solo los Gerentes o el Administrador pueden modificar las plantillas generales")
         return
     exigir(
-        actor.es_admin or (actor.gestiona_equipo and actor.departamento == departamento),
+        actor.alcance_total or (actor.gestiona_equipo and actor.departamento == departamento),
         f"Solo el Gerente de {departamento} o el Administrador pueden modificar su configuración",
     )
 

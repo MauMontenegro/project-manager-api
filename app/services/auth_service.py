@@ -83,14 +83,14 @@ async def cambiar_password(db: AsyncSession, actor: Actor, actual: str, nueva: s
 
 
 async def restablecer_password(db: AsyncSession, actor: Actor, id_usuario: int, nueva: str | None) -> str:
-    """Administrador: a cualquiera. Gerente: a las personas de su departamento que no sean Administrador ni
-    Gerente. Queda como temporal (se exige cambiarla al entrar) y cierra las sesiones abiertas de la persona."""
+    """Administrador: a cualquiera. Gerente: a las personas de su departamento que no sean Administrador, Director
+    ni Gerente. Queda como temporal (se exige cambiarla al entrar) y cierra las sesiones abiertas de la persona."""
     usuario = await usuario_service.obtener_usuario(db, id_usuario)
     exigir(actor.id_usuario != id_usuario, "Para tu propia contraseña usa «Cambiar contraseña» en Mi perfil")
     exigir(
         actor.es_admin or (
-            actor.gestiona_departamento(usuario.departamento)
-            and usuario.rol not in (RolSistema.ADMINISTRADOR.value, RolSistema.GERENTE.value)
+            actor.rol == RolSistema.GERENTE and actor.gestiona_departamento(usuario.departamento)
+            and usuario.rol not in usuario_service.ROLES_RESERVADOS
         ),
         "No puedes restablecer la contraseña de esta persona",
     )

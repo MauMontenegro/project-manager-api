@@ -157,13 +157,19 @@ async def _sincronizar_skills(db: AsyncSession, usuario: Usuario, skills: list[S
     usuario.skills = resultado
 
 
-ROLES_RESERVADOS = {RolSistema.ADMINISTRADOR.value, RolSistema.GERENTE.value}
+ROLES_RESERVADOS = {RolSistema.ADMINISTRADOR.value, RolSistema.DIRECTOR.value, RolSistema.GERENTE.value}
 
 
 def _exigir_alcance(actor: Actor, departamento: str | None, rol: str | None) -> None:
     exigir(actor.gestiona_departamento(departamento), "Solo puedes gestionar personas de tu departamento")
-    if rol in ROLES_RESERVADOS:
-        exigir(actor.es_admin, "Solo el Administrador puede otorgar roles de Gerente o Administrador")
+    # Los roles los otorga solo el Administrador; los demás dan de alta con el rol Usuario.
+    if rol is not None and rol != RolSistema.USUARIO.value:
+        exigir(actor.es_admin, "Solo el Administrador puede otorgar roles de acceso")
+
+
+def _exigir_no_admin(actor: Actor, usuario: Usuario) -> None:
+    """La cuenta de un Administrador solo la toca otro Administrador."""
+    exigir(actor.es_admin or usuario.rol != RolSistema.ADMINISTRADOR.value, "Solo el Administrador puede modificar a un Administrador")
 
 
 async def crear_usuario(db: AsyncSession, actor: Actor, data: UsuarioCreate) -> Usuario:
@@ -189,14 +195,11 @@ async def actualizar_usuario(db: AsyncSession, actor: Actor, id_usuario: int, da
             raise BusinessRuleError(f"{campo} no puede ser nulo")
 
     _exigir_alcance(actor, usuario.departamento, None)
+    _exigir_no_admin(actor, usuario)
     if "departamento" in cambios:
         _exigir_alcance(actor, cambios["departamento"], None)
     if "rol" in cambios and cambios["rol"] != usuario.rol:
-        # Un Gerente puede alternar entre Usuario y Líder en su departamento; Gerente y Administrador, solo el Administrador.
-        exigir(
-            actor.es_admin or (cambios["rol"] not in ROLES_RESERVADOS and usuario.rol not in ROLES_RESERVADOS),
-            "Solo el Administrador puede otorgar o quitar los roles de Gerente o Administrador",
-        )
+        exigir(actor.es_admin, "Solo el Administrador puede cambiar roles de acceso")
 
     antes = _foto(usuario)
     skills = data.skills if "skills" in cambios else None
@@ -251,6 +254,7 @@ async def desactivar_usuario(db: AsyncSession, actor: Actor, id_usuario: int) ->
     """Baja lógica: el usuario puede estar referenciado por proyectos, solicitudes y avances (FK RESTRICT)."""
     usuario = await obtener_usuario(db, id_usuario)
     _exigir_alcance(actor, usuario.departamento, None)
+    _exigir_no_admin(actor, usuario)
     exigir(usuario.id_usuario != actor.id_usuario, "No puedes darte de baja a ti mismo")
     if usuario.activo:
         usuario.activo = False

@@ -74,8 +74,8 @@ async def _motivos_en_uso(db: AsyncSession, ids: list[int]) -> dict[int, str]:
 
 
 async def eliminar_empresas(db: AsyncSession, actor: Actor, ids: list[int]) -> EmpresasEliminadas:
-    """Elimina las empresas (y sus áreas) que no están en uso. Solo el Administrador."""
-    exigir(actor.es_admin, "Solo el Administrador puede eliminar empresas")
+    """Elimina las empresas (y sus áreas) que no están en uso. Solo el Administrador o el Director."""
+    exigir(actor.alcance_total, "Solo el Administrador o el Director pueden eliminar empresas")
     ids = list(dict.fromkeys(ids))
     empresas = {e.id_empresa: e for e in await db.scalars(select(Empresa).where(Empresa.id_empresa.in_(ids)))}
     motivos = await _motivos_en_uso(db, list(empresas))

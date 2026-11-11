@@ -193,7 +193,7 @@ async def cierre(db: AsyncSession, actor: Actor, id_proyecto: int) -> CierreRead
 async def aceptar_cierre(db: AsyncSession, actor: Actor, id_proyecto: int, data: AceptacionCierreIn) -> CierreRead:
     proyecto = await _proyecto(db, actor, id_proyecto)
     es_po = actor.id_usuario is not None and proyecto.product_owner_id == actor.id_usuario
-    exigir(es_po or (proyecto.product_owner_id is None and actor.gestiona_proyecto(proyecto)) or actor.es_admin,
+    exigir(es_po or (proyecto.product_owner_id is None and actor.gestiona_proyecto(proyecto)) or actor.alcance_total,
            "Solo el Product Owner (o quien gestiona el proyecto, si el Product Owner es externo) acepta el cierre")
     if proyecto.fecha_aceptacion_cierre is not None:
         raise BusinessRuleError("El cierre ya fue aceptado")

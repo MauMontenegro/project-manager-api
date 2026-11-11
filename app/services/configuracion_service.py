@@ -56,7 +56,7 @@ async def aplicar_presupuesto(db: AsyncSession, proyecto: Proyecto) -> None:
 
 
 async def guardar(db: AsyncSession, actor: Actor, data: ConfiguracionLaboralIn) -> ConfiguracionGuardada:
-    exigir(actor.es_admin, "Solo el Administrador puede modificar la configuración")
+    exigir(actor.alcance_total, "Solo el Administrador o el Director pueden modificar la configuración")
     config = await obtener(db)
     config.horas_entre_semana = data.horas_entre_semana
     config.horas_sabado = data.horas_sabado

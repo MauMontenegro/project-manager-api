@@ -10,7 +10,8 @@ class DocumentoConfig(BaseModel):
 
 
 class SubidaIn(BaseModel):
-    id_proyecto: int | None = Field(default=None, description="Obligatorio salvo en una nueva versión (se toma de la anterior)")
+    id_proyecto: int | None = Field(default=None, description="Este o `id_solicitud`, salvo en una nueva versión (se toma de la anterior)")
+    id_solicitud: int | None = Field(default=None, description="Adjunto de una solicitud de proyecto; al aprobarla pasa al proyecto")
     id_tarea: int | None = Field(default=None, description="Tarea del proyecto a la que pertenece")
     id_hito: int | None = Field(default=None, description="Entregable o hito del proyecto al que pertenece")
     id_documento_anterior: int | None = Field(
@@ -27,7 +28,8 @@ class DocumentoRead(BaseModel):
     id_documento: int
     id_grupo: int
     version: int
-    id_proyecto: int
+    id_proyecto: int | None
+    id_solicitud: int | None
     id_tarea: int | None
     id_hito: int | None
     nombre: str

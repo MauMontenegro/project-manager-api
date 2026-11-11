@@ -35,7 +35,7 @@ from app.services import calendario, dashboard_service, informe_service, reporte
 
 log = logging.getLogger(__name__)
 
-MSG_CANALES = "Solo el Administrador puede registrar o cambiar los canales de Google Chat"
+MSG_CANALES = "Solo el Administrador o el Director pueden registrar o cambiar los canales de Google Chat"
 # Solo webhooks entrantes de Google Chat: la API no debe poder llamar a cualquier dirección.
 WEBHOOK = re.compile(r"^https://chat\.googleapis\.com/v1/spaces/([A-Za-z0-9_-]+)/messages\?(?=.*\bkey=)(?=.*\btoken=)[^\s]+$")
 DIAS = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
@@ -74,7 +74,7 @@ async def _canal(db: AsyncSession, id_canal: int) -> CanalChat:
 
 
 async def crear_canal(db: AsyncSession, actor: Actor, data: CanalChatIn) -> CanalChatRead:
-    exigir(actor.es_admin, MSG_CANALES)
+    exigir(actor.alcance_total, MSG_CANALES)
     canal = CanalChat(nombre=data.nombre.strip(), webhook_url=_validar_webhook(data.webhook_url))
     db.add(canal)
     await db.commit()
@@ -83,7 +83,7 @@ async def crear_canal(db: AsyncSession, actor: Actor, data: CanalChatIn) -> Cana
 
 
 async def actualizar_canal(db: AsyncSession, actor: Actor, id_canal: int, data: CanalChatUpdate) -> CanalChatRead:
-    exigir(actor.es_admin, MSG_CANALES)
+    exigir(actor.alcance_total, MSG_CANALES)
     canal = await _canal(db, id_canal)
     if data.nombre:
         canal.nombre = data.nombre.strip()
@@ -95,13 +95,13 @@ async def actualizar_canal(db: AsyncSession, actor: Actor, id_canal: int, data: 
 
 async def eliminar_canal(db: AsyncSession, actor: Actor, id_canal: int) -> None:
     """Sus envíos programados se borran con él."""
-    exigir(actor.es_admin, MSG_CANALES)
+    exigir(actor.alcance_total, MSG_CANALES)
     await db.delete(await _canal(db, id_canal))
     await db.commit()
 
 
 async def probar_canal(db: AsyncSession, actor: Actor, id_canal: int) -> ResultadoEnvio:
-    exigir(actor.es_admin, MSG_CANALES)
+    exigir(actor.alcance_total, MSG_CANALES)
     canal = await _canal(db, id_canal)
     error = await _publicar(canal.webhook_url, {
         "text": f"✅ *{settings.APP_NAME}* quedó conectado a este espacio. Aquí llegarán los reportes de la DTI."
@@ -240,7 +240,7 @@ async def listar_envios(db: AsyncSession, actor: Actor) -> list[EnvioRead]:
     """Los propios; el Administrador, todos."""
     reporte_service.alcance(actor)
     stmt = select(EnvioReporte).order_by(EnvioReporte.nombre)
-    if not actor.es_admin:
+    if not actor.alcance_total:
         stmt = stmt.where(EnvioReporte.id_usuario == actor.id_usuario)
     return [await _envio_read(db, e) for e in await db.scalars(stmt)]
 
@@ -248,7 +248,7 @@ async def listar_envios(db: AsyncSession, actor: Actor) -> list[EnvioRead]:
 async def _envio(db: AsyncSession, actor: Actor, id_envio: int) -> EnvioReporte:
     reporte_service.alcance(actor)
     e = await db.get(EnvioReporte, id_envio)
-    if e is None or not (actor.es_admin or e.id_usuario == actor.id_usuario):
+    if e is None or not (actor.alcance_total or e.id_usuario == actor.id_usuario):
         raise NotFoundError(f"Envío con id {id_envio} no existe")
     return e
 

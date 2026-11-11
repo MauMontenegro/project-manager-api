@@ -170,15 +170,15 @@ async def notificaciones(db: AsyncSession, actor: Actor, *, solo_no_leidas: bool
         .join(SolicitudDemanda, SolicitudDemanda.id_solicitud == AvisoSolicitud.id_solicitud)
         .join(Usuario, Usuario.id_usuario == SolicitudDemanda.id_usuario_solicitante)
         .where(AvisoSolicitud.id_usuario == actor.id_usuario)
-        .order_by(SolicitudDemanda.fecha_solicitud.desc())
+        .order_by(AvisoSolicitud.fecha.desc())
         .limit(limit)
     )
     if solo_no_leidas:
         stmt = stmt.where(AvisoSolicitud.leida.is_(False))
     items += [
         Notificacion(
-            id_aviso=a.id_aviso, leida=a.leida, fecha=s.fecha_solicitud, autor_nombre=autor, texto=s.titulo,
-            id_solicitud=s.id_solicitud,
+            id_aviso=a.id_aviso, leida=a.leida, fecha=a.fecha, autor_nombre=autor, texto=s.titulo,
+            id_solicitud=s.id_solicitud, tipo_aviso=a.tipo, motivo=s.notas_analisis if a.tipo == "Rechazada" else None,
         )
         for a, s, autor in await db.execute(stmt)
     ]

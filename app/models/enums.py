@@ -36,13 +36,14 @@ class TipoRecurso(StrEnum):
 
 
 class RolSistema(StrEnum):
-    """Rol de acceso: Administrador ve y gestiona todo; Gerente, su departamento (personas, proyectos y
-    configuración); Líder, gestiona los que lidera; Usuario, consulta y
-    trabaja sus propias tareas."""
+    """Rol de acceso: Administrador ve y gestiona todo, y es el único que otorga roles y administra cuentas;
+    Director, todo lo demás (toda la DTI y su configuración); Gerente, su departamento (personas, proyectos y
+    configuración); Usuario, consulta y trabaja sus propias tareas. Liderar no es un rol: quien es líder de un
+    proyecto (`proyecto.lider_id`) lo gestiona."""
 
     ADMINISTRADOR = "Administrador"
+    DIRECTOR = "Director"
     GERENTE = "Gerente"
-    LIDER = "Líder"
     USUARIO = "Usuario"
 
 
@@ -68,6 +69,16 @@ class EstadoDemanda(StrEnum):
     PLANEADO = "Planeado"
     EN_EJECUCION = "En Ejecución"
     RECHAZADO = "Rechazado"
+    # El solicitante la retiró antes de que la tomaran.
+    RETIRADA = "Retirada"
+
+
+class TipoAvisoSolicitud(StrEnum):
+    """Aviso a un evaluador de que hay algo por evaluar, o al solicitante de cómo se resolvió lo suyo."""
+
+    EVALUAR = "Evaluar"
+    APROBADA = "Aprobada"
+    RECHAZADA = "Rechazada"
 
 
 class EstadoProyecto(StrEnum):

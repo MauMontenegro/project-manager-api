@@ -167,7 +167,7 @@ def gestiona_persona(actor: Actor, usuario: Usuario) -> bool:
 
 def filtro_visibles(actor: Actor):
     """Condición sobre `Usuario` (unido a la consulta) con las personas cuyas tareas recurrentes ve el actor."""
-    if actor.es_admin:
+    if actor.alcance_total:
         return True
     propias = Usuario.id_usuario == actor.id_usuario
     if actor.rol == RolSistema.GERENTE:

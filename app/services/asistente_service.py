@@ -27,9 +27,9 @@ MAX_POR_TIPO = 15
 
 
 def _alcance(actor: Actor) -> str:
-    if actor.es_admin:
+    if actor.alcance_total:
         return "Todos los proyectos y personas"
-    if actor.rol in (RolSistema.GERENTE, RolSistema.LIDER) and actor.departamento:
+    if actor.rol == RolSistema.GERENTE and actor.departamento:
         return f"Proyectos y personas de {actor.departamento.value}, y los proyectos en que participa"
     return "Los proyectos en que participa y su propia carga"
 
@@ -113,9 +113,9 @@ async def senales(db: AsyncSession, actor: Actor) -> SenalesAsistente:
             ))
 
     # Sobrecarga esta semana: quien gestiona ve a su gente; los demás, solo su propia carga.
-    if actor.es_admin:
+    if actor.alcance_total:
         personas = await usuario_service.listar_usuarios(db, activo=True, limit=200)
-    elif actor.rol in (RolSistema.GERENTE, RolSistema.LIDER) and actor.departamento:
+    elif actor.rol == RolSistema.GERENTE and actor.departamento:
         personas = await usuario_service.listar_usuarios(db, departamento=actor.departamento, activo=True, limit=200)
     elif actor.id_usuario is not None:
         personas = [await usuario_service.obtener_usuario(db, actor.id_usuario)]

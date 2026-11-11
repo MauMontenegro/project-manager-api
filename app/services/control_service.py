@@ -276,7 +276,7 @@ async def decidir_cambio(db: AsyncSession, actor: Actor, id_proyecto: int, id_ca
     proyecto = await _proyecto(db, actor, id_proyecto)
     _abierto(proyecto)
     es_po = actor.id_usuario is not None and proyecto.product_owner_id == actor.id_usuario
-    exigir(es_po or (proyecto.product_owner_id is None and actor.gestiona_proyecto(proyecto)) or actor.es_admin, MSG_PO)
+    exigir(es_po or (proyecto.product_owner_id is None and actor.gestiona_proyecto(proyecto)) or actor.alcance_total, MSG_PO)
     cambio = await _cambio(db, id_proyecto, id_cambio)
     if cambio.estado != EstadoCambio.PROPUESTA.value:
         raise BusinessRuleError(f"El cambio ya está '{cambio.estado}'")

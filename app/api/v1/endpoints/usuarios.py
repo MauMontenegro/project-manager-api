@@ -18,7 +18,8 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 @router.post("", response_model=UsuarioRead, status_code=status.HTTP_201_CREATED)
 async def crear_usuario(data: UsuarioCreate, db: DbSession, actor: CurrentActor):
-    """Administrador: cualquier departamento. Gerente: solo el suyo y sin otorgar roles."""
+    """Administrador: cualquier departamento y cualquier rol. Director: cualquier departamento; Gerente: solo el suyo.
+    Solo el Administrador otorga roles."""
     return usuario_service.a_lectura(await usuario_service.crear_usuario(db, actor, data), actor)
 
 
@@ -73,7 +74,7 @@ async def desactivar_usuario(id_usuario: int, db: DbSession, actor: CurrentActor
 @router.post("/{id_usuario}/password", response_model=PasswordTemporal)
 async def restablecer_password(id_usuario: int, data: RestablecerPasswordIn, db: DbSession, actor: CurrentActor):
     """Asigna una contraseña temporal (la indicada o una generada) que la persona debe cambiar al entrar.
-    Administrador: a cualquiera. Gerente: a su departamento, salvo Administradores y Gerentes."""
+    Administrador: a cualquiera. Gerente: a su departamento, salvo Administradores, Directores y Gerentes."""
     return PasswordTemporal(password_temporal=await auth_service.restablecer_password(db, actor, id_usuario, data.nueva))
 
 

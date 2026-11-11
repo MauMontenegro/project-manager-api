@@ -8,7 +8,7 @@ from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Integer, For
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import EstadoDemanda, in_check
+from app.models.enums import EstadoDemanda, TipoAvisoSolicitud, in_check
 
 if TYPE_CHECKING:
     from app.models.organizacion import Area, Empresa, Usuario
@@ -56,10 +56,14 @@ class SolicitudDemanda(Base):
 
 
 class AvisoSolicitud(Base):
-    """Aviso a un Gerente o Administrador de que hay una solicitud por evaluar: es su notificación (leída o no)."""
+    """Notificación (leída o no) de una solicitud: a cada evaluador, que hay una por evaluar (`Evaluar`); al
+    solicitante, que la suya se aprobó o se rechazó."""
 
     __tablename__ = "aviso_solicitud"
-    __table_args__ = (UniqueConstraint("id_solicitud", "id_usuario", name="uq_aviso_solicitud_usuario"),)
+    __table_args__ = (
+        UniqueConstraint("id_solicitud", "id_usuario", "tipo", name="uq_aviso_solicitud_usuario"),
+        in_check("tipo", TipoAvisoSolicitud, "tipo"),
+    )
 
     id_aviso: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     id_solicitud: Mapped[int] = mapped_column(
@@ -68,5 +72,7 @@ class AvisoSolicitud(Base):
     id_usuario: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("usuario.id_usuario", ondelete="CASCADE", onupdate="CASCADE"), index=True
     )
+    tipo: Mapped[str] = mapped_column(String(20), default=TipoAvisoSolicitud.EVALUAR.value, server_default=TipoAvisoSolicitud.EVALUAR.value)
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     leida: Mapped[bool] = mapped_column(default=False, server_default="false")
     fecha_leida: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

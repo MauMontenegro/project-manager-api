@@ -5,7 +5,7 @@
 - Una consulta pide medidas de una fuente, agrupadas por una dimensión y, opcionalmente, partidas en series por otra.
   Las filas se arman en Python: el volumen de la DTI es chico y así las reglas de negocio (desfase en días hábiles,
   capacidad por semana) son las mismas que en el resto de la API.
-- Alcance: el Administrador (y la Dirección) ve toda la DTI y puede acotar a un departamento; un Gerente, solo su
+- Alcance: el Administrador y el Director (y la Dirección) ven toda la DTI y puede acotar a un departamento; un Gerente, solo su
   departamento, pida lo que pida. Las demás personas no tienen reportes.
 - Los proyectos conjuntos no cuentan como proyecto: cuentan sus subproyectos, cada uno en su departamento.
 """
@@ -453,12 +453,12 @@ FUENTES: dict[str, Fuente] = {f.id: f for f in (
 
 # ---------- Alcance ----------
 def alcance(actor: Actor) -> AlcanceReporte:
-    """Toda la DTI: Administrador y la Dirección. Un Gerente: su departamento. Los demás no tienen reportes."""
-    if actor.es_admin or (actor.rol == RolSistema.GERENTE and actor.departamento == Departamento.DIRECCION):
+    """Toda la DTI: Administrador, Director y Gerente de Dirección. Un Gerente: su departamento. Los demás no tienen reportes."""
+    if actor.alcance_total or (actor.rol == RolSistema.GERENTE and actor.departamento == Departamento.DIRECCION):
         return AlcanceReporte(global_=True, departamento=None, departamentos=list(_valores(DepartamentoProyecto)))
     if actor.rol == RolSistema.GERENTE and actor.departamento is not None:
         return AlcanceReporte(global_=False, departamento=actor.departamento.value, departamentos=[actor.departamento.value])
-    raise ForbiddenError("Los reportes son para los Gerentes y el Administrador")
+    raise ForbiddenError("Los reportes son para los Gerentes, el Director y el Administrador")
 
 
 def catalogo(actor: Actor) -> CatalogoReporte:

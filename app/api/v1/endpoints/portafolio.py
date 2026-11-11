@@ -2,7 +2,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -64,10 +64,10 @@ async def actualizar_solicitud(id_solicitud: int, data: SolicitudUpdate, db: DbS
     return await demanda_service.actualizar(db, actor, id_solicitud, data)
 
 
-@router.delete("/demanda/{id_solicitud}", status_code=status.HTTP_204_NO_CONTENT)
-async def eliminar_solicitud(id_solicitud: int, db: DbSession, actor: CurrentActor):
-    await demanda_service.eliminar(db, actor, id_solicitud)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/demanda/{id_solicitud}/retirar", response_model=SolicitudRead)
+async def retirar_solicitud(id_solicitud: int, db: DbSession, actor: CurrentActor):
+    """Quien la registró, mientras está `Solicitado`: queda como `Retirada` (no se borra)."""
+    return await demanda_service.retirar(db, actor, id_solicitud)
 
 
 @router.get("/portafolio/capacidad", response_model=list[CapacidadDepartamento])

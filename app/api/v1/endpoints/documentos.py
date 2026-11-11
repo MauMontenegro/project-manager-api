@@ -32,6 +32,12 @@ async def listar(
     return await documento_service.listar(db, actor, id_proyecto, id_tarea=id_tarea, id_hito=id_hito)
 
 
+@router.get("/demanda/{id_solicitud}/documentos", response_model=list[DocumentoRead])
+async def listar_de_solicitud(id_solicitud: int, db: DbSession, actor: CurrentActor):
+    """Adjuntos de la solicitud, también después de aprobarla (entonces son del proyecto)."""
+    return await documento_service.listar_solicitud(db, actor, id_solicitud)
+
+
 @router.post("/documentos/subidas", response_model=SubidaRead, status_code=status.HTTP_201_CREATED)
 async def crear_subida(data: SubidaIn, db: DbSession, actor: CurrentActor):
     """Paso 1 de 3: valida y entrega la URL firmada. Paso 2: el navegador hace el PUT del archivo a esa URL con los

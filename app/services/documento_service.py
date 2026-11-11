@@ -10,7 +10,11 @@
   sus versiones y queda el rastro en la tabla y en la bitácora.
 - En un proyecto cerrado (Completado o Cancelado) los documentos son de solo lectura. Las tareas de operación
   (sin proyecto) no llevan documentos.
-- En el bucket: `proyectos/{id_proyecto}/{uuid}`; el nombre original solo vive en la base y se aplica al descargar.
+- Adjuntos de una solicitud (`id_solicitud`): los ve quien ve la solicitud; los suben el solicitante mientras puede
+  editarla y los evaluadores mientras no se resuelve. Al aprobarla pasan al proyecto (desde ahí siguen sus reglas) y
+  la solicitud los sigue mostrando.
+- En el bucket: `proyectos/{id_proyecto}/{uuid}` o `solicitudes/{id_solicitud}/{uuid}`; el nombre original solo vive
+  en la base y se aplica al descargar.
 """
 import logging
 import uuid
@@ -23,12 +27,13 @@ from app.core.config import settings
 from app.core.exceptions import BusinessRuleError, NotFoundError
 from app.core.security import Actor, exigir
 from app.models.ciclo_vida import ESTADOS_FINALES
+from app.models.demanda import SolicitudDemanda
 from app.models.documento import Documento
 from app.models.enums import EstadoDocumento, EstadoProyecto
 from app.models.operacion import HitoEntregable, Tarea
 from app.models.proyecto import Proyecto
 from app.schemas.documento import DocumentoConfig, DocumentoRead, EnlaceRead, SubidaIn, SubidaRead
-from app.services import almacenamiento, auditoria_service, calendario, visibilidad
+from app.services import almacenamiento, auditoria_service, calendario, demanda_service, visibilidad
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +71,7 @@ EN_LINEA = frozenset({
 VIGENCIA_PENDIENTE = timedelta(days=1)
 MSG_SUBIR = "Solo quien gestiona el proyecto o la persona asignada a la tarea pueden subir documentos"
 MSG_ELIMINAR = "Solo quien subió el documento o quien gestiona el proyecto pueden eliminarlo"
+MSG_ADJUNTAR = "La solicitud ya se resolvió o está en análisis: sus adjuntos los agregan los evaluadores"
 
 
 def max_bytes() -> int:
@@ -98,9 +104,17 @@ def _abierto(proyecto: Proyecto) -> None:
 
 
 async def _documento(db: AsyncSession, actor: Actor, id_documento: int) -> Documento:
+    """El documento si quien consulta ve su proyecto o, si vino de una solicitud, la solicitud."""
     doc = await db.get(Documento, id_documento)
     if doc is None or doc.estado == EstadoDocumento.ELIMINADO.value:
         raise NotFoundError(f"Documento con id {id_documento} no existe")
+    if doc.id_solicitud is not None:
+        try:
+            await demanda_service.obtener(db, actor, doc.id_solicitud)
+            return doc
+        except NotFoundError:
+            if doc.id_proyecto is None:
+                raise NotFoundError(f"Documento con id {id_documento} no existe") from None
     await visibilidad.exigir_proyecto(db, actor, doc.id_proyecto)
     return doc
 
@@ -161,17 +175,23 @@ async def _leer(db: AsyncSession, actor: Actor, docs: list[Documento], versiones
         select(HitoEntregable.id_hito, HitoEntregable.nombre_entregable).where(HitoEntregable.id_hito.in_(ids_hitos))
     )).all()) if ids_hitos else {}
     proyectos = {p.id_proyecto: p for p in await db.scalars(select(Proyecto).where(Proyecto.id_proyecto.in_({d.id_proyecto for d in docs})))}
+    solicitudes = {s.id_solicitud: s for s in await db.scalars(
+        select(SolicitudDemanda).where(SolicitudDemanda.id_solicitud.in_({d.id_solicitud for d in docs if d.id_proyecto is None}))
+    )}
     primeros = await _primeros(db, {d.id_grupo for d in docs})
     salida = []
     for d in docs:
-        p = proyectos[d.id_proyecto]
         autor = primeros.get(d.id_grupo, d.id_subido_por)
+        es_autor = actor.id_usuario is not None and actor.id_usuario == autor
+        if d.id_proyecto is None:
+            s = solicitudes[d.id_solicitud]
+            puede = s.estado_demanda not in demanda_service.RESUELTAS and (actor.gestiona_equipo or es_autor)
+        else:
+            p = proyectos[d.id_proyecto]
+            puede = EstadoProyecto(p.estado_proyecto) not in ESTADOS_FINALES and (actor.gestiona_proyecto(p) or es_autor)
         salida.append(DocumentoRead.model_validate(d).model_copy(update={
             "titulo_tarea": tareas.get(d.id_tarea), "nombre_hito": hitos.get(d.id_hito),
-            "versiones": (versiones or {}).get(d.id_grupo, 1),
-            "puede_eliminar": EstadoProyecto(p.estado_proyecto) not in ESTADOS_FINALES and (
-                actor.gestiona_proyecto(p) or (actor.id_usuario is not None and actor.id_usuario == autor)
-            ),
+            "versiones": (versiones or {}).get(d.id_grupo, 1), "puede_eliminar": puede,
         }))
     return salida
 
@@ -204,6 +224,28 @@ async def listar(
     return await _leer(db, actor, docs, versiones)
 
 
+async def listar_solicitud(db: AsyncSession, actor: Actor, id_solicitud: int) -> list[DocumentoRead]:
+    """Adjuntos de la solicitud (última versión de cada uno), también después de pasar al proyecto."""
+    await demanda_service.obtener(db, actor, id_solicitud)
+    stmt = select(Documento).where(Documento.id_solicitud == id_solicitud, Documento.estado == EstadoDocumento.ACTIVO.value)
+    ultimas: dict[int, Documento] = {}
+    versiones: dict[int, int] = {}
+    for d in await db.scalars(stmt.order_by(Documento.version)):
+        ultimas[d.id_grupo] = d
+        versiones[d.id_grupo] = versiones.get(d.id_grupo, 0) + 1
+    docs = sorted(ultimas.values(), key=lambda d: d.fecha_subida, reverse=True)
+    return await _leer(db, actor, docs, versiones)
+
+
+async def _subida_solicitud(db: AsyncSession, actor: Actor, id_solicitud: int, anterior: Documento | None) -> SolicitudDemanda:
+    s = await demanda_service.obtener(db, actor, id_solicitud)
+    autor = (await _primeros(db, {anterior.id_grupo})).get(anterior.id_grupo) if anterior else None
+    exigir(demanda_service.admite_adjuntos(actor, s) or (
+        anterior is not None and s.estado_demanda not in demanda_service.RESUELTAS and actor.id_usuario == autor
+    ), MSG_ADJUNTAR)
+    return s
+
+
 async def versiones(db: AsyncSession, actor: Actor, id_documento: int) -> list[DocumentoRead]:
     """Todas las versiones activas del documento, de la más reciente a la primera."""
     doc = await _documento(db, actor, id_documento)
@@ -224,11 +266,16 @@ async def crear_subida(db: AsyncSession, actor: Actor, data: SubidaIn) -> Subida
     if data.tamano_bytes > max_bytes():
         raise BusinessRuleError(f"El archivo pesa más de {settings.DOCUMENTOS_MAX_MB} MB")
 
-    anterior = None
+    anterior = solicitud = proyecto = tarea = id_hito = None
     if data.id_documento_anterior is not None:
         anterior = await _documento(db, actor, data.id_documento_anterior)
         if anterior.estado != EstadoDocumento.ACTIVO.value:
             raise BusinessRuleError("Solo se agregan versiones a un documento ya subido")
+    if anterior is not None and anterior.id_proyecto is None:
+        solicitud = await _subida_solicitud(db, actor, anterior.id_solicitud, anterior)
+    elif anterior is None and data.id_solicitud is not None:
+        solicitud = await _subida_solicitud(db, actor, data.id_solicitud, None)
+    elif anterior is not None:
         proyecto = await db.get(Proyecto, anterior.id_proyecto)
         tarea = await db.get(Tarea, anterior.id_tarea) if anterior.id_tarea else None
         id_hito = anterior.id_hito
@@ -242,18 +289,21 @@ async def crear_subida(db: AsyncSession, actor: Actor, data: SubidaIn) -> Subida
         await visibilidad.exigir_proyecto(db, actor, proyecto.id_proyecto)
         id_hito = hito.id_hito if hito else None
         exigir(_gestiona_o_asignado(actor, proyecto, tarea), MSG_SUBIR)
-    _abierto(proyecto)
+    if proyecto is not None:
+        _abierto(proyecto)
 
     await _limpiar_pendientes(db)
     version = 1
     if anterior is not None:
         version = 1 + max(await db.scalars(select(Documento.version).where(Documento.id_grupo == anterior.id_grupo)))
     doc = Documento(
-        id_grupo=anterior.id_grupo if anterior else None, version=version, id_proyecto=proyecto.id_proyecto,
+        id_grupo=anterior.id_grupo if anterior else None, version=version,
+        id_proyecto=proyecto.id_proyecto if proyecto else None, id_solicitud=solicitud.id_solicitud if solicitud else None,
         id_tarea=tarea.id_tarea if tarea else None, id_hito=id_hito, nombre=nombre,
         descripcion=(data.descripcion or "").strip() or (anterior.descripcion if anterior else None),
         content_type=content_type, tamano_bytes=data.tamano_bytes,
-        ruta_objeto=f"proyectos/{proyecto.id_proyecto}/{uuid.uuid4()}", estado=EstadoDocumento.PENDIENTE.value,
+        ruta_objeto=f"proyectos/{proyecto.id_proyecto}/{uuid.uuid4()}" if proyecto else f"solicitudes/{solicitud.id_solicitud}/{uuid.uuid4()}",
+        estado=EstadoDocumento.PENDIENTE.value,
         id_subido_por=actor.id_usuario, subido_por_nombre=actor.nombre,
     )
     db.add(doc)
@@ -305,10 +355,17 @@ async def enlace(db: AsyncSession, actor: Actor, id_documento: int, en_linea: bo
 async def eliminar(db: AsyncSession, actor: Actor, id_documento: int) -> None:
     """Elimina el documento con todas sus versiones."""
     doc = await _documento(db, actor, id_documento)
-    proyecto = await db.get(Proyecto, doc.id_proyecto)
     autor = (await _primeros(db, {doc.id_grupo})).get(doc.id_grupo)
-    exigir(actor.gestiona_proyecto(proyecto) or (actor.id_usuario is not None and actor.id_usuario == autor), MSG_ELIMINAR)
-    _abierto(proyecto)
+    es_autor = actor.id_usuario is not None and actor.id_usuario == autor
+    if doc.id_proyecto is None:
+        s = await db.get(SolicitudDemanda, doc.id_solicitud)
+        exigir(actor.gestiona_equipo or es_autor, MSG_ELIMINAR)
+        if s.estado_demanda in demanda_service.RESUELTAS:
+            raise BusinessRuleError("La solicitud ya se resolvió: sus adjuntos son de solo lectura")
+    else:
+        proyecto = await db.get(Proyecto, doc.id_proyecto)
+        exigir(actor.gestiona_proyecto(proyecto) or es_autor, MSG_ELIMINAR)
+        _abierto(proyecto)
     grupo = list(await db.scalars(
         select(Documento).where(Documento.id_grupo == doc.id_grupo, Documento.estado != EstadoDocumento.ELIMINADO.value)
     ))

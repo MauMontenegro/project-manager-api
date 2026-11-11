@@ -1,7 +1,7 @@
 """Dashboards de reportes: los de cada persona y las plantillas.
 
 - Cada Gerente o Administrador tiene los suyos; la primera vez que entra se le copia la plantilla general.
-- Las plantillas (`id_usuario` nulo) las ven todos y solo el Administrador las crea, edita o borra. La general
+- Las plantillas (`id_usuario` nulo) las ven todos y solo el Administrador o el Director las crean, editan o borran. La general
   (`PLANTILLA_DTI`) se crea sola si no hay ninguna.
 - Un dashboard solo guarda la definición de sus widgets; los datos se calculan con el alcance de quien lo mira,
   así la misma plantilla muestra toda la DTI al Director y solo su departamento a cada Gerente.
@@ -17,7 +17,7 @@ from app.models.reporte import DashboardReporte
 from app.schemas.reporte import DashboardIn, DashboardRead, Dashboards, DashboardUpdate, FiltrosDashboard, Widget
 from app.services import reporte_service
 
-MSG_PLANTILLA = "Solo el Administrador puede modificar las plantillas"
+MSG_PLANTILLA = "Solo el Administrador o el Director pueden modificar las plantillas"
 
 
 def _w(id_: str, titulo: str, tipo: str, ancho: int, fuente: str, medidas: list[str], agrupar_por: str | None = None,
@@ -142,7 +142,7 @@ async def obtener(db: AsyncSession, actor: Actor, id_dashboard: int) -> Dashboar
 async def crear(db: AsyncSession, actor: Actor, data: DashboardIn) -> DashboardRead:
     reporte_service.alcance(actor)
     if data.plantilla:
-        exigir(actor.es_admin, MSG_PLANTILLA)
+        exigir(actor.alcance_total, MSG_PLANTILLA)
         dueno = None
     else:
         dueno = _propio(actor)
@@ -165,7 +165,7 @@ async def crear(db: AsyncSession, actor: Actor, data: DashboardIn) -> DashboardR
 async def actualizar(db: AsyncSession, actor: Actor, id_dashboard: int, data: DashboardUpdate) -> DashboardRead:
     d = await obtener(db, actor, id_dashboard)
     if d.es_plantilla:
-        exigir(actor.es_admin, MSG_PLANTILLA)
+        exigir(actor.alcance_total, MSG_PLANTILLA)
         if data.predeterminado:
             raise BusinessRuleError("Una plantilla no puede ser tu dashboard predeterminado")
     cambios = data.model_dump(exclude_unset=True)
@@ -207,7 +207,7 @@ async def restablecer(db: AsyncSession, actor: Actor, id_dashboard: int) -> Dash
 async def eliminar(db: AsyncSession, actor: Actor, id_dashboard: int) -> None:
     d = await obtener(db, actor, id_dashboard)
     if d.es_plantilla:
-        exigir(actor.es_admin, MSG_PLANTILLA)
+        exigir(actor.alcance_total, MSG_PLANTILLA)
         restantes = await db.scalar(
             select(DashboardReporte.id_dashboard).where(DashboardReporte.id_usuario.is_(None), DashboardReporte.id_dashboard != d.id_dashboard).limit(1)
         )

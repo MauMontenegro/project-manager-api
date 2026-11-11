@@ -21,6 +21,8 @@ class SesionRead(BaseModel):
     password_temporal: bool = False
     # El asistente de IA está configurado y la sesión es de una persona del Equipo.
     asistente_disponible: bool = False
+    # «Ver como»: el Administrador que está viendo la plataforma como esta persona (solo lectura).
+    vista_de: str | None = None
 
 
 # ---------- Catálogo de skills ----------
