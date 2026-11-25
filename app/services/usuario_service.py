@@ -17,7 +17,7 @@ CAMPOS_OBLIGATORIOS = {
     "activo",
 }
 CAMPOS_AUDITADOS = (
-    "tipo_recurso", "nombre", "correo", "id_puesto", "departamento", "id_jefe", "rol", "capacidad_horas_semanales",
+    "tipo_recurso", "nombre", "correo", "numero_empleado", "id_puesto", "departamento", "id_jefe", "rol", "capacidad_horas_semanales",
     "porcentaje_proyectos", "costo_hora", "id_proveedor", "fecha_fin_contrato", "activo",
 )
 
@@ -84,7 +84,13 @@ async def listar_usuarios(
 
 
 async def _validar(db: AsyncSession, usuario: Usuario) -> None:
-    """Invariantes del recurso tras aplicar los cambios (alta o edición)."""
+    """Invariantes del recurso tras aplicar los cambios (alta o edición). Sin autoflush: un cambio pendiente que
+    choque con una restricción única fallaría al consultar, antes de poder avisar con un mensaje claro."""
+    with db.no_autoflush:
+        await _validar_cambios(db, usuario)
+
+
+async def _validar_cambios(db: AsyncSession, usuario: Usuario) -> None:
     tipo = TipoRecurso(usuario.tipo_recurso)
     if tipo != TipoRecurso.ACTIVO:
         if not usuario.correo:
@@ -110,6 +116,13 @@ async def _validar(db: AsyncSession, usuario: Usuario) -> None:
             stmt = stmt.where(Usuario.id_usuario != usuario.id_usuario)
         if await db.scalar(stmt) is not None:
             raise ConflictError(f"El correo '{usuario.correo}' ya está registrado")
+
+    if usuario.numero_empleado:
+        stmt = select(Usuario.id_usuario).where(Usuario.numero_empleado == usuario.numero_empleado)
+        if usuario.id_usuario is not None:
+            stmt = stmt.where(Usuario.id_usuario != usuario.id_usuario)
+        if await db.scalar(stmt) is not None:
+            raise ConflictError(f"El número de empleado '{usuario.numero_empleado}' ya está registrado")
 
     if usuario.id_jefe is not None:
         await _validar_jefe(db, usuario)

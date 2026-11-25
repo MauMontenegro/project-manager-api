@@ -89,6 +89,9 @@ class Usuario(Base):
     )
     nombre: Mapped[str] = mapped_column(String(150))
     correo: Mapped[str | None] = mapped_column(String(150), unique=True)
+    numero_empleado: Mapped[str | None] = mapped_column(String(20), unique=True)
+    # `sub` de su cuenta corporativa de Auth0, una vez ligada; nunca sale de la API.
+    id_auth0: Mapped[str | None] = mapped_column(String(100), unique=True)
     capacidad_horas_semanales: Mapped[Decimal] = mapped_column(Numeric(5, 2))
     # Parte de la capacidad disponible para proyectos; el resto es operación/soporte.
     porcentaje_proyectos: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal(100), server_default="100")

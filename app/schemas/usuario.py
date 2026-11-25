@@ -31,6 +31,10 @@ Skills = Annotated[list[SkillAsignada], Field(max_length=30), AfterValidator(_si
 Capacidad = Annotated[Decimal, Field(ge=0, le=999, max_digits=5, decimal_places=2)]
 Porcentaje = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
 CostoHora = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)]
+# Vacío se guarda como nulo.
+NumeroEmpleado = Annotated[
+    str | None, StringConstraints(strip_whitespace=True, max_length=20), AfterValidator(lambda v: v or None)
+]
 
 
 class UsuarioCreate(BaseModel):
@@ -40,6 +44,7 @@ class UsuarioCreate(BaseModel):
     tipo_recurso: TipoRecurso = TipoRecurso.INTERNO
     nombre: str = Field(min_length=1, max_length=150)
     correo: EmailStr | None = Field(default=None, max_length=150)
+    numero_empleado: NumeroEmpleado = None
     id_puesto: int | None = None
     departamento: Departamento
     id_jefe: int | None = None
@@ -59,6 +64,7 @@ class UsuarioUpdate(BaseModel):
     tipo_recurso: TipoRecurso | None = None
     nombre: str | None = Field(default=None, min_length=1, max_length=150)
     correo: EmailStr | None = Field(default=None, max_length=150)
+    numero_empleado: NumeroEmpleado = None
     id_puesto: int | None = None
     departamento: Departamento | None = None
     id_jefe: int | None = None
@@ -86,6 +92,7 @@ class UsuarioRead(BaseModel):
     tipo_recurso: TipoRecurso
     nombre: str
     correo: str | None
+    numero_empleado: str | None = None
     # Pueden ser nulos en personas registradas antes de existir puesto/departamento.
     id_puesto: int | None
     departamento: Departamento | None
