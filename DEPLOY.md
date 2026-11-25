@@ -1,6 +1,6 @@
 # Despliegue en Google Cloud Run desde GitLab CI/CD
 
-Flujo: `git push` → GitLab CI → Cloud Build (imagen en Artifact Registry `ms`) → Cloud Run Job (`alembic upgrade head`) → Cloud Run (servicio).
+Flujo: `git push` → GitLab CI → Cloud Build (imagen en Artifact Registry `ms`) → Cloud Run (servicio). El contenedor aplica `alembic upgrade head` al arrancar.
 
 | Rama | Servicio Cloud Run | Deploy |
 | :--- | :--- | :--- |
@@ -9,7 +9,7 @@ Flujo: `git push` → GitLab CI → Cloud Build (imagen en Artifact Registry `ms
 
 - Proyecto GCP: `innovacion-futuro` · Región: `us-central1` · Repositorio de imágenes: `ms`.
 - La base de datos es externa; se conecta con la variable `APP_DATABASE_URL`.
-- Las migraciones corren como Cloud Run Job antes de cada deploy (no al arrancar el contenedor).
+- Las migraciones corren al arrancar el contenedor (`docker-entrypoint.sh`), con un candado de Postgres para que solo una instancia migre. `MIGRAR_AL_ARRANCAR=false` las desactiva.
 
 ## Paso 1. Verificar la cuenta de servicio `cloud-run-gitlab`
 
@@ -76,7 +76,7 @@ git add -A && git commit -m "Agrega pipeline de despliegue a Cloud Run"
 git push origin development
 ```
 
-En *Build → Pipelines* verás `test → build → migrate → deploy`. Para producción: merge a `master` y pulsa **▶ deploy:production**.
+En *Build → Pipelines* verás `test → build → deploy`. Para producción: merge a `master` y pulsa **▶ deploy:production**.
 
 ## Paso 5. Verificar
 
@@ -106,7 +106,7 @@ La API aún **no tiene autenticación propia**. Un navegador no puede enviar un 
 - **Variables vacías en el job:** la rama no está protegida y la variable sí.
 - **`PERMISSION_DENIED` en `gcloud builds submit` o `run deploy`:** faltan roles en `cloud-run-gitlab` (paso 1). Si el error nombra a la cuenta de Compute (`842403446987-compute@...`), esa cuenta, que ejecuta Cloud Build, necesita `roles/artifactregistry.writer` y `roles/logging.logWriter`.
 - **El servicio no conecta a la BD:** revisa que `APP_DATABASE_URL` esté completa y bien codificada, y que la BD sea alcanzable desde Cloud Run (firewall, VPC egress).
-- **Migración fallida:** el deploy no continúa; revisa los logs del job `*-migrate` en Cloud Run → Jobs.
+- **Migración fallida:** el contenedor no arranca, la revisión nueva falla y Cloud Run sigue sirviendo la anterior; revisa los logs de la revisión en Cloud Run → Revisiones.
 
 ## Autenticación (correo y contraseña)
 

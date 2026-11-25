@@ -2,7 +2,7 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -31,10 +31,21 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+# Varias instancias pueden arrancar a la vez y todas corren `alembic upgrade head`: el candado
+# de Postgres hace que solo una migre; las demás esperan y luego no encuentran nada pendiente.
+CANDADO_MIGRACIONES = 728_390_001
+
+
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
-    with context.begin_transaction():
-        context.run_migrations()
+    connection.execute(text("SELECT pg_advisory_lock(:k)"), {"k": CANDADO_MIGRACIONES})
+    connection.commit()
+    try:
+        context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+        with context.begin_transaction():
+            context.run_migrations()
+    finally:
+        connection.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": CANDADO_MIGRACIONES})
+        connection.commit()
 
 
 async def run_async_migrations() -> None:

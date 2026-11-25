@@ -11,10 +11,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY alembic.ini .
 COPY alembic ./alembic
 COPY app ./app
+COPY docker-entrypoint.sh .
+RUN chmod +x docker-entrypoint.sh
 
 RUN useradd --create-home appuser
 USER appuser
 
+# El entrypoint aplica las migraciones pendientes al arrancar (MIGRAR_AL_ARRANCAR=false lo desactiva).
 # Cloud Run inyecta PORT; en local usa 8000.
-# Las migraciones NO se ejecutan aquí: corren como paso previo (Cloud Run Job / docker compose).
+ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
