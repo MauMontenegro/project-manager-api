@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     SECRET_KEY: str = ""
     # Duración de una sesión iniciada con contraseña.
     SESION_HORAS: int = 12
+    # Login corporativo (Auth0 de Petroil): tenant y API (audience) para los que se emiten los tokens.
+    AUTH0_DOMAIN: str = ""
+    AUTH0_AUDIENCE: str = ""
     # Vida del token que la app entrega al asistente de IA (solo lectura, en nombre de la persona).
     ASISTENTE_TOKEN_MINUTOS: int = 15
     # Servidor del agente (project-manager-agent). Vacío: el asistente no está disponible en la app.
@@ -91,6 +94,13 @@ class Settings(BaseSettings):
     def _clave_segura(cls, v: str, info):
         if info.data.get("AUTH_ENABLED") and len(v) < 32:
             raise ValueError("Con AUTH_ENABLED=true define SECRET_KEY (al menos 32 caracteres aleatorios)")
+        return v
+
+    @field_validator("AUTH0_AUDIENCE")
+    @classmethod
+    def _auth0_completo(cls, v: str, info):
+        if info.data.get("AUTH_ENABLED") and not (v and info.data.get("AUTH0_DOMAIN")):
+            raise ValueError("Con AUTH_ENABLED=true define AUTH0_DOMAIN y AUTH0_AUDIENCE")
         return v
 
     @property
