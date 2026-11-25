@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.v1.endpoints import (
     asistente, auth, bloqueos, calendario_google, calendario_proyectos, catalogos, colaboracion, configuracion, contratos, control, departamentos, documentos, envios, equipo,
-    equipos_trabajo, historial, hitos, portafolio, proveedores, proyectos, recurrentes, reportes, tareas, usuarios,
+    equipos_trabajo, historial, hitos, ia, portafolio, proveedores, proyectos, recurrentes, reportes, tareas, usuarios,
 )
 from app.core.security import get_actor
 
@@ -10,6 +10,7 @@ from app.core.security import get_actor
 api_router = APIRouter(dependencies=[Depends(get_actor)])
 api_router.include_router(auth.router)
 api_router.include_router(asistente.router)
+api_router.include_router(ia.router)
 api_router.include_router(catalogos.router)
 api_router.include_router(usuarios.router)
 api_router.include_router(equipo.router)

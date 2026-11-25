@@ -196,7 +196,9 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
         raise BusinessRuleError("La solicitud está rechazada: reábrela antes de aprobarla")
     if solicitud.estado_demanda == EstadoDemanda.RETIRADA.value:
         raise BusinessRuleError("La solicitud fue retirada por quien la registró")
-    # Se aprueba comparándola con el portafolio: sin análisis no hay contra qué compararla.
+    if solicitud.estado_demanda == EstadoDemanda.BORRADOR.value:
+        raise BusinessRuleError("La solicitud es un borrador: quien la registró aún no la envía")
+    # Se aprueba sabiendo qué departamentos la atienden.
     if faltan := demanda_service.faltantes_analisis(solicitud):
         raise BusinessRuleError(f"Completa el análisis de la solicitud antes de aprobarla: falta {', '.join(faltan)}")
     ya_usada = await db.scalar(select(Proyecto.id_proyecto).where(Proyecto.id_solicitud == data.id_solicitud))
@@ -362,7 +364,7 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
 
 async def _borrar(db: AsyncSession, proyecto: Proyecto) -> None:
     """Borra un proyecto (no conjunto) con todo lo que cuelga de él. Si venía de una solicitud de
-    demanda, esta vuelve a 'Planeado' para poder originar otro proyecto, con sus adjuntos."""
+    demanda, esta vuelve a 'En Análisis' para poder originar otro proyecto, con sus adjuntos."""
     await db.execute(
         update(Documento).where(Documento.id_proyecto == proyecto.id_proyecto, Documento.id_solicitud.is_not(None))
         .values(id_proyecto=None, id_tarea=None, id_hito=None)
@@ -370,7 +372,7 @@ async def _borrar(db: AsyncSession, proyecto: Proyecto) -> None:
     if proyecto.id_solicitud is not None:
         solicitud = await db.get(SolicitudDemanda, proyecto.id_solicitud)
         if solicitud is not None and solicitud.estado_demanda == EstadoDemanda.EN_EJECUCION.value:
-            solicitud.estado_demanda = EstadoDemanda.PLANEADO.value
+            solicitud.estado_demanda = EstadoDemanda.EN_ANALISIS.value
     await db.delete(proyecto)
 
 

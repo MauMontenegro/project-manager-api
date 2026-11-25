@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, Integer, ForeignKey, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import ARRAY, BigInteger, CheckConstraint, Date, DateTime, Integer, ForeignKey, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -13,6 +13,16 @@ from app.models.enums import EstadoDemanda, TipoAvisoSolicitud, in_check
 if TYPE_CHECKING:
     from app.models.organizacion import Area, Empresa, Usuario
     from app.models.proyecto import Proyecto
+
+
+class TipoProyecto(Base):
+    """Catálogo de Configuración: qué clase de proyecto pide una solicitud (sistema nuevo, mejora, integración...).
+    Lo asigna quien la evalúa."""
+
+    __tablename__ = "tipo_proyecto"
+
+    id_tipo_proyecto: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    nombre: Mapped[str] = mapped_column(String(100), unique=True)
 
 
 class SolicitudDemanda(Base):
@@ -35,8 +45,12 @@ class SolicitudDemanda(Base):
     )
     titulo: Mapped[str] = mapped_column(String(200))
     descripcion_necesidad: Mapped[str] = mapped_column(Text)
-    # Departamento de la DTI que la atendería y esfuerzo estimado: alimentan la vista de demanda vs. capacidad.
-    departamento: Mapped[str | None] = mapped_column(String(50), index=True)
+    # Departamentos de la DTI que la atenderían y su tipo: los asigna quien la evalúa.
+    departamentos: Mapped[list[str]] = mapped_column(ARRAY(String(50)), default=list, server_default="{}")
+    id_tipo_proyecto: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("tipo_proyecto.id_tipo_proyecto", ondelete="RESTRICT", onupdate="CASCADE"), index=True
+    )
+    # Ya no se captura: el esfuerzo se estima al planear el proyecto. Las anteriores lo conservan.
     horas_estimadas: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     fecha_deseada: Mapped[date | None] = mapped_column(Date)
     beneficio_anual_estimado: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))

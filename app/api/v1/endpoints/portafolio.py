@@ -9,8 +9,9 @@ from app.core.database import get_db
 from app.core.security import CurrentActor
 from app.schemas.control import (
     CapacidadDepartamento, RegistroHorasRead, ResumenHoras, SemanaHoras, SemanaHorasIn, SolicitudIn, SolicitudRead, SolicitudUpdate,
+    TipoProyectoIn, TipoProyectoRead,
 )
-from app.services import demanda_service, horas_service
+from app.services import demanda_service, horas_service, tipo_proyecto_service
 
 router = APIRouter(tags=["Horas y portafolio"])
 
@@ -48,9 +49,32 @@ async def horas_tarea(id_tarea: int, db: DbSession, actor: CurrentActor):
     return await horas_service.de_tarea(db, actor, id_tarea)
 
 
+# ---------- Tipos de proyecto (catálogo) ----------
+@router.get("/tipos-proyecto", response_model=list[TipoProyectoRead])
+async def listar_tipos_proyecto(db: DbSession, actor: CurrentActor):
+    return await tipo_proyecto_service.listar(db)
+
+
+@router.post("/tipos-proyecto", response_model=TipoProyectoRead, status_code=status.HTTP_201_CREATED)
+async def crear_tipo_proyecto(data: TipoProyectoIn, db: DbSession, actor: CurrentActor):
+    return await tipo_proyecto_service.crear(db, actor, data)
+
+
+@router.patch("/tipos-proyecto/{id_tipo_proyecto}", response_model=TipoProyectoRead)
+async def renombrar_tipo_proyecto(id_tipo_proyecto: int, data: TipoProyectoIn, db: DbSession, actor: CurrentActor):
+    return await tipo_proyecto_service.renombrar(db, actor, id_tipo_proyecto, data)
+
+
+@router.delete("/tipos-proyecto/{id_tipo_proyecto}", status_code=status.HTTP_204_NO_CONTENT)
+async def eliminar_tipo_proyecto(id_tipo_proyecto: int, db: DbSession, actor: CurrentActor):
+    """`409` si alguna solicitud lo usa."""
+    await tipo_proyecto_service.eliminar(db, actor, id_tipo_proyecto)
+
+
 @router.get("/demanda", response_model=list[SolicitudRead])
 async def listar_demanda(db: DbSession, actor: CurrentActor):
-    """Por puntaje (mayor primero). Gerente y Administrador ven todas; los demás, las suyas."""
+    """De la más antigua a la más reciente. Gerentes, Director y Administrador ven todas las enviadas; cada quien, las suyas
+    (con sus borradores)."""
     return await demanda_service.listar(db, actor)
 
 
@@ -62,6 +86,24 @@ async def crear_solicitud(data: SolicitudIn, db: DbSession, actor: CurrentActor)
 @router.patch("/demanda/{id_solicitud}", response_model=SolicitudRead)
 async def actualizar_solicitud(id_solicitud: int, data: SolicitudUpdate, db: DbSession, actor: CurrentActor):
     return await demanda_service.actualizar(db, actor, id_solicitud, data)
+
+
+@router.post("/demanda/{id_solicitud}/enviar", response_model=SolicitudRead)
+async def enviar_solicitud(id_solicitud: int, db: DbSession, actor: CurrentActor):
+    """Quien la registró: el borrador llega a los evaluadores y ya no lo edita."""
+    return await demanda_service.enviar(db, actor, id_solicitud)
+
+
+@router.post("/demanda/{id_solicitud}/revisar", response_model=SolicitudRead)
+async def revisar_solicitud(id_solicitud: int, db: DbSession, actor: CurrentActor):
+    """Gerentes, Director y Administrador al abrirla: si está `Solicitado`, pasa a `En Análisis`."""
+    return await demanda_service.revisar(db, actor, id_solicitud)
+
+
+@router.delete("/demanda/{id_solicitud}", status_code=status.HTTP_204_NO_CONTENT)
+async def eliminar_borrador(id_solicitud: int, db: DbSession, actor: CurrentActor):
+    """Quien la registró, mientras es borrador: se borra con sus adjuntos."""
+    await demanda_service.eliminar_borrador(db, actor, id_solicitud)
 
 
 @router.post("/demanda/{id_solicitud}/retirar", response_model=SolicitudRead)

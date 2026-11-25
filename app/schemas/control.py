@@ -1,9 +1,9 @@
 """Esquemas del control PMO: horas, finanzas, pronóstico, líneas base, cambios, riesgos, estatus, valor, cierre y demanda."""
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.models.enums import (
     CategoriaGasto, CategoriaRiesgo, CausaRaiz, Departamento, DepartamentoProyecto, EstadoCambio, EstadoDemanda,
@@ -476,13 +476,24 @@ class LeccionRead(BaseModel):
 
 
 # ---------- Demanda y portafolio ----------
+class TipoProyectoIn(BaseModel):
+    nombre: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class TipoProyectoRead(TipoProyectoIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    id_tipo_proyecto: int
+    solicitudes: int = Field(default=0, description="Solicitudes que lo usan; con alguna no se elimina")
+
+
 class SolicitudIn(BaseModel):
     titulo: str = Field(min_length=1, max_length=200)
     descripcion_necesidad: str = Field(min_length=1)
     id_empresa: int
     id_area: int
-    departamento: DepartamentoProyecto | None = None
-    horas_estimadas: Decimal | None = Field(default=None, ge=0)
+    departamentos: list[DepartamentoProyecto] = Field(default_factory=list, description="Departamentos DTI que la atenderían")
+    horas_estimadas: Decimal | None = Field(default=None, ge=0, description="Total entre todos sus departamentos")
     fecha_deseada: date | None = None
     beneficio_anual_estimado: Decimal | None = Field(default=None, ge=0)
     valor_negocio: int | None = Puntaje
@@ -497,7 +508,8 @@ class SolicitudUpdate(BaseModel):
     descripcion_necesidad: str | None = Field(default=None, min_length=1)
     id_empresa: int | None = None
     id_area: int | None = None
-    departamento: DepartamentoProyecto | None = None
+    departamentos: list[DepartamentoProyecto] | None = None
+    id_tipo_proyecto: int | None = None
     horas_estimadas: Decimal | None = Field(default=None, ge=0)
     fecha_deseada: date | None = None
     beneficio_anual_estimado: Decimal | None = Field(default=None, ge=0)
@@ -514,6 +526,8 @@ class SolicitudUpdate(BaseModel):
             raise ValueError("«En Ejecución» se asigna al crear un proyecto desde la solicitud")
         if self.estado_demanda == EstadoDemanda.RETIRADA:
             raise ValueError("Solo quien registró la solicitud la retira")
+        if self.estado_demanda in (EstadoDemanda.BORRADOR, EstadoDemanda.SOLICITADO):
+            raise ValueError("Una solicitud enviada no vuelve a borrador ni a sin revisar")
         return self
 
 
@@ -526,7 +540,8 @@ class SolicitudRead(BaseModel):
     id_usuario_solicitante: int
     id_empresa: int
     id_area: int
-    departamento: DepartamentoProyecto | None
+    departamentos: list[DepartamentoProyecto]
+    id_tipo_proyecto: int | None
     horas_estimadas: Decimal | None
     fecha_deseada: date | None
     beneficio_anual_estimado: Decimal | None

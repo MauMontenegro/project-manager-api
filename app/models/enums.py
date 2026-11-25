@@ -62,11 +62,12 @@ class TipoAusencia(StrEnum):
 
 
 class EstadoDemanda(StrEnum):
+    # Solo la ve quien la registró hasta que la envía.
+    BORRADOR = "Borrador"
+    # Enviada y ningún evaluador la ha abierto.
     SOLICITADO = "Solicitado"
-    ANALIZADO = "Analizado"
-    PRIORIZADO = "Priorizado"
-    ESPERANDO_CAPACIDAD = "Esperando Capacidad"
-    PLANEADO = "Planeado"
+    # Un Gerente, el Director o un Administrador la abrió (o se reabrió tras rechazarla). Nadie lo asigna a mano.
+    EN_ANALISIS = "En Análisis"
     EN_EJECUCION = "En Ejecución"
     RECHAZADO = "Rechazado"
     # El solicitante la retiró antes de que la tomaran.

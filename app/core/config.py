@@ -65,6 +65,16 @@ class Settings(BaseSettings):
     # Identity); `api`, a través de esta API con las credenciales de la persona (local, sin cuentas de servicio).
     # `auto` elige según las credenciales de Google.
     DOCUMENTOS_MODO: Literal["auto", "firmado", "api"] = "auto"
+    # IA asistida en formularios (p. ej. mejorar la redacción de una solicitud): Gemini en Vertex AI con las
+    # credenciales de Google (las de gcloud en local; la cuenta de servicio en GCP, con roles/aiplatform.user). Sin
+    # proyecto, los botones de IA no aparecen. IA_MODELO es el mismo que `MODELO` del agente.
+    IA_PROYECTO_GCP: str = ""
+    IA_REGION: str = "us-central1"
+    IA_MODELO: str = "gemini-2.5-flash"
+    # Plantilla de Model Armor (projects/…/locations/…/templates/…); vacía, el texto no se filtra (solo en desarrollo).
+    IA_MODEL_ARMOR_TEMPLATE: str = ""
+    # Peticiones por persona en una ventana de 10 minutos (freno ante abuso y costo).
+    IA_MAX_PETICIONES: int = 20
     # Solo en modo firmado, si las credenciales no son de una cuenta de servicio: la cuenta que firma (vía IAM).
     DOCUMENTOS_FIRMA_SA: str = ""
     # Solo con AUTH_ENABLED=false: id de la persona del Equipo con la que actúa la sesión local

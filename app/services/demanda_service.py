@@ -1,38 +1,46 @@
 """Demanda (solicitudes de proyecto) y portafolio.
 
-- Cualquiera registra una solicitud (queda como solicitante). Ve las suyas; Gerentes, Director y Administrador ven
-  todas y reciben un aviso en la campana, que se cierra para todos al resolverla.
-- El solicitante la edita o la retira (`Retirada`, no se borra) mientras está `Solicitado`; los evaluadores la
-  analizan: criterios, horas, departamento y estado. Cualquiera de ellos la aprueba creando el proyecto con
-  `id_solicitud` (pasa a `En Ejecución`) solo con el análisis completo, o la rechaza con un motivo en sus notas.
+- Cualquiera registra una solicitud (queda como solicitante): nace como `Borrador`, que solo ve él y puede editar,
+  adjuntarle archivos o eliminar. Al enviarla pasa a `Solicitado`: Gerentes, Director y Administrador la ven y reciben
+  un aviso en la campana, que se cierra para todos al resolverla.
+- Enviada, su título, necesidad, empresa y área quedan fijos para todos. El solicitante solo la retira (`Retirada`, no se borra) mientras está `Solicitado`.
+- El estado no se elige a mano: pasa a `En Análisis` cuando un evaluador la abre (`revisar`) y vuelve ahí si se reabre una
+  rechazada. Los evaluadores capturan departamentos, tipo de proyecto (catálogo) y notas; las horas se estiman al
+  planear el proyecto, ya no aquí. Cualquiera de ellos la aprueba creando el proyecto con
+  `id_solicitud` (pasa a `En Ejecución`) solo con sus departamentos asignados, o la rechaza con un motivo en sus notas.
   El solicitante recibe un aviso en la campana en ambos casos.
 - Puntaje (0–100) = 35 % valor de negocio + 25 % urgencia + 20 % riesgo de no hacerlo + 20 % alineación estratégica,
-  cada criterio de 1 a 5. Nulo si falta alguno.
+  cada criterio de 1 a 5. Nulo si falta alguno. Ya no se captura ni se exige para aprobar: queda por las anteriores.
 - Demanda vs. capacidad por departamento y mes: capacidad planificable de su gente (sin ausencias), horas ya
-  comprometidas en tareas abiertas y horas de solicitudes priorizadas, esperando capacidad o planeadas (repartidas
-  de este mes a su fecha deseada, o en tres meses si no tiene).
+  comprometidas en tareas abiertas y horas de solicitudes en análisis (repartidas
+  de este mes a su fecha deseada, o en tres meses si no tiene; en partes iguales entre sus departamentos).
 """
+import logging
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BusinessRuleError, NotFoundError
 from app.core.security import Actor, exigir
-from app.models.demanda import AvisoSolicitud, SolicitudDemanda
+from app.models.demanda import AvisoSolicitud, SolicitudDemanda, TipoProyecto
 from app.models.enums import DepartamentoProyecto, EstadoDemanda, RolSistema, TipoAvisoSolicitud, TipoRecurso
 from app.models.organizacion import Area, Empresa, Usuario
 from app.models.proyecto import Proyecto
 from app.schemas.control import CapacidadDepartamento, MesCapacidad, SolicitudIn, SolicitudRead, SolicitudUpdate
-from app.services import auditoria_service, calendario, capacidad_service, configuracion_service
+from app.services import almacenamiento, auditoria_service, calendario, capacidad_service, configuracion_service
 
 PESOS = {"valor_negocio": Decimal("0.35"), "urgencia": Decimal("0.25"), "riesgo_no_hacer": Decimal("0.20"), "alineacion_estrategica": Decimal("0.20")}
-CAMPOS_ANALISIS = {"departamento", "valor_negocio", "urgencia", "riesgo_no_hacer", "alineacion_estrategica", "notas_analisis", "estado_demanda"}
-EN_CARTERA = (EstadoDemanda.PRIORIZADO.value, EstadoDemanda.ESPERANDO_CAPACIDAD.value, EstadoDemanda.PLANEADO.value)
+# Lo que escribió quien la registró: al enviarla ya nadie lo cambia, ni los evaluadores.
+CAMPOS_BASE = ("titulo", "descripcion_necesidad", "id_empresa", "id_area")
+CAMPOS_ANALISIS = {"departamentos", "id_tipo_proyecto", "horas_estimadas", "valor_negocio", "urgencia", "riesgo_no_hacer", "alineacion_estrategica", "notas_analisis", "estado_demanda"}
+EN_CARTERA = (EstadoDemanda.EN_ANALISIS.value,)
+BORRADOR = EstadoDemanda.BORRADOR.value
 RESUELTAS = (EstadoDemanda.EN_EJECUCION.value, EstadoDemanda.RECHAZADO.value, EstadoDemanda.RETIRADA.value)
 CERO = Decimal("0.0")
+log = logging.getLogger(__name__)
 
 
 def puntaje(s: SolicitudDemanda) -> Decimal | None:
@@ -43,20 +51,24 @@ def puntaje(s: SolicitudDemanda) -> Decimal | None:
 
 
 def admite_adjuntos(actor: Actor, s: SolicitudDemanda) -> bool:
-    """Subir adjuntos: el solicitante mientras puede editarla; los evaluadores mientras no se resuelve."""
+    """Subir o quitar adjuntos: el solicitante mientras es borrador; los evaluadores mientras no se resuelve."""
     if s.estado_demanda in RESUELTAS:
         return False
-    return actor.gestiona_equipo or (s.id_usuario_solicitante == actor.id_usuario and s.estado_demanda == EstadoDemanda.SOLICITADO.value)
+    if s.estado_demanda == BORRADOR:
+        return s.id_usuario_solicitante == actor.id_usuario
+    return actor.gestiona_equipo
+
+
+def _valor(v):
+    """Enums (o listas de enums) a su valor guardado; los departamentos, sin repetir y en orden."""
+    if isinstance(v, list):
+        return list(dict.fromkeys(x.value if hasattr(x, "value") else x for x in v))
+    return v.value if hasattr(v, "value") else v
 
 
 def faltantes_analisis(s: SolicitudDemanda) -> list[str]:
-    """Lo que falta para poder aprobarla: con esto se compara contra el portafolio y la capacidad."""
-    faltan = [] if s.departamento else ["departamento DTI"]
-    if s.horas_estimadas is None:
-        faltan.append("horas estimadas")
-    if puntaje(s) is None:
-        faltan.append("los cuatro criterios de priorización")
-    return faltan
+    """Lo que falta para poder aprobarla."""
+    return [] if s.departamentos else ["departamento DTI"]
 
 
 _CALCULADOS = {"puntaje", "faltantes_analisis", "departamento_solicitante", "dias_espera", "id_proyecto", "estado_proyecto", "avance_proyecto"}
@@ -101,8 +113,10 @@ async def listar(db: AsyncSession, actor: Actor) -> list[SolicitudRead]:
     stmt = select(SolicitudDemanda)
     if not actor.gestiona_equipo:
         stmt = stmt.where(SolicitudDemanda.id_usuario_solicitante == actor.id_usuario)
+    else:
+        stmt = stmt.where(or_(SolicitudDemanda.estado_demanda != BORRADOR, SolicitudDemanda.id_usuario_solicitante == actor.id_usuario))
     leidas = await _leer(db, list(await db.scalars(stmt)))
-    return sorted(leidas, key=lambda s: (s.puntaje is None, -(s.puntaje or 0), s.fecha_solicitud))
+    return sorted(leidas, key=lambda s: s.fecha_solicitud)
 
 
 async def _validar_area(db: AsyncSession, id_empresa: int, id_area: int) -> None:
@@ -154,25 +168,26 @@ async def crear(db: AsyncSession, actor: Actor, data: SolicitudIn) -> SolicitudR
     valores = data.model_dump()
     if not actor.gestiona_equipo:
         for c in CAMPOS_ANALISIS - {"estado_demanda"}:
-            if c != "departamento":
+            if c != "departamentos":
                 valores[c] = None
     s = SolicitudDemanda(
-        id_usuario_solicitante=actor.id_usuario, estado_demanda=EstadoDemanda.SOLICITADO.value,
-        **{k: (v.value if hasattr(v, "value") else v) for k, v in valores.items()},
+        id_usuario_solicitante=actor.id_usuario, estado_demanda=BORRADOR,
+        **{k: _valor(v) for k, v in valores.items()},
     )
     db.add(s)
     await db.flush()
-    await _avisar_evaluadores(db, s)
-    auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="alta", resumen=f"Solicitud «{data.titulo}»")
+    auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="alta", resumen=f"Borrador de solicitud «{data.titulo}»")
     await db.commit()
     await db.refresh(s)
     return await leer(db, s)
 
 
 async def obtener(db: AsyncSession, actor: Actor, id_solicitud: int) -> SolicitudDemanda:
-    """La solicitud si quien consulta la puede ver (la registró o la evalúa); si no, `404`."""
+    """La solicitud si quien consulta la puede ver (la registró o, ya enviada, la evalúa); si no, `404`."""
     s = await db.get(SolicitudDemanda, id_solicitud)
-    if s is None or not (actor.gestiona_equipo or s.id_usuario_solicitante == actor.id_usuario):
+    if s is None or not (
+        s.id_usuario_solicitante == actor.id_usuario or (actor.gestiona_equipo and s.estado_demanda != BORRADOR)
+    ):
         raise NotFoundError(f"Solicitud con id {id_solicitud} no existe")
     return s
 
@@ -180,16 +195,27 @@ async def obtener(db: AsyncSession, actor: Actor, id_solicitud: int) -> Solicitu
 async def actualizar(db: AsyncSession, actor: Actor, id_solicitud: int, data: SolicitudUpdate) -> SolicitudRead:
     s = await obtener(db, actor, id_solicitud)
     cambios = data.model_dump(exclude_unset=True)
-    if not actor.gestiona_equipo:
-        exigir(s.estado_demanda == EstadoDemanda.SOLICITADO.value, "La solicitud ya está en análisis: solo la edita el Gerente")
-        exigir(not (CAMPOS_ANALISIS - {"departamento"}) & cambios.keys(), "Solo el Gerente o el Administrador analizan y priorizan")
+    if s.estado_demanda == BORRADOR:
+        # Su autor la edita aunque sea evaluador; el análisis empieza cuando la envía.
+        exigir(not CAMPOS_ANALISIS & cambios.keys(), "Envía la solicitud antes de analizarla")
+    elif not actor.gestiona_equipo:
+        raise BusinessRuleError("La solicitud ya se envió: solo la editan los evaluadores")
+    else:
+        cambia = [c for c in CAMPOS_BASE if c in cambios and cambios[c] != getattr(s, c)]
+        if cambia:
+            raise BusinessRuleError("La solicitud ya se envió: su título, necesidad, empresa y área no se modifican")
     if s.estado_demanda == EstadoDemanda.RETIRADA.value:
         raise BusinessRuleError("La solicitud fue retirada por quien la registró")
     if s.estado_demanda == EstadoDemanda.EN_EJECUCION.value and "estado_demanda" in cambios:
         raise BusinessRuleError("La solicitud ya es un proyecto")
-    for campo in ("titulo", "descripcion_necesidad", "id_empresa", "id_area"):
+    reabre = cambios.get("estado_demanda") == EstadoDemanda.EN_ANALISIS and s.estado_demanda != EstadoDemanda.EN_ANALISIS.value
+    if reabre and s.estado_demanda != EstadoDemanda.RECHAZADO.value:
+        raise BusinessRuleError("«En Análisis» se asigna al abrir la solicitud; a mano solo se reabre una rechazada")
+    for campo in CAMPOS_BASE:
         if campo in cambios and cambios[campo] is None:
             raise BusinessRuleError(f"{campo} no puede ser nulo")
+    if cambios.get("id_tipo_proyecto") is not None and await db.get(TipoProyecto, cambios["id_tipo_proyecto"]) is None:
+        raise NotFoundError(f"Tipo de proyecto con id {cambios['id_tipo_proyecto']} no existe")
     if {"id_empresa", "id_area"} & cambios.keys():
         await _validar_area(db, cambios.get("id_empresa", s.id_empresa), cambios.get("id_area", s.id_area))
     rechaza = cambios.get("estado_demanda") == EstadoDemanda.RECHAZADO and s.estado_demanda != EstadoDemanda.RECHAZADO.value
@@ -198,15 +224,59 @@ async def actualizar(db: AsyncSession, actor: Actor, id_solicitud: int, data: So
             raise BusinessRuleError("Indica el motivo del rechazo en las notas del análisis")
         await cerrar_avisos(db, s.id_solicitud)
         await avisar_solicitante(db, s, TipoAvisoSolicitud.RECHAZADA)
+    if "departamentos" in cambios and cambios["departamentos"] is None:
+        cambios["departamentos"] = []
     for campo, valor in cambios.items():
-        setattr(s, campo, valor.value if hasattr(valor, "value") else valor)
+        setattr(s, campo, _valor(valor))
     if rechaza:
         auditoria_service.registrar(
             db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="edicion",
             resumen=f"Rechazó la solicitud «{s.titulo}»: {s.notas_analisis}",
         )
+    if reabre:
+        auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="edicion", resumen=f"Reabrió la solicitud «{s.titulo}»")
     await db.commit()
     return await leer(db, s)
+
+
+async def enviar(db: AsyncSession, actor: Actor, id_solicitud: int) -> SolicitudRead:
+    """Solo quien la registró: el borrador pasa a `Solicitado`, cuenta su espera desde ahora y avisa a los evaluadores."""
+    s = await obtener(db, actor, id_solicitud)
+    exigir(s.id_usuario_solicitante == actor.id_usuario, "Solo quien registró la solicitud puede enviarla")
+    if s.estado_demanda != BORRADOR:
+        raise BusinessRuleError("La solicitud ya se envió")
+    s.estado_demanda, s.fecha_solicitud = EstadoDemanda.SOLICITADO.value, datetime.now(UTC)
+    await _avisar_evaluadores(db, s)
+    auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="edicion", resumen=f"Envió la solicitud «{s.titulo}»")
+    await db.commit()
+    return await leer(db, s)
+
+
+async def revisar(db: AsyncSession, actor: Actor, id_solicitud: int) -> SolicitudRead:
+    """Un evaluador la abrió: si nadie lo había hecho, pasa de `Solicitado` a `En Análisis` y el solicitante ya no
+    puede retirarla. En cualquier otro estado no cambia nada."""
+    s = await obtener(db, actor, id_solicitud)
+    exigir(actor.gestiona_equipo, "Solo Gerentes, Director y Administrador evalúan solicitudes")
+    if s.estado_demanda == EstadoDemanda.SOLICITADO.value:
+        s.estado_demanda = EstadoDemanda.EN_ANALISIS.value
+        auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="edicion", resumen=f"Empezó a analizar la solicitud «{s.titulo}»")
+        await db.commit()
+    return await leer(db, s)
+
+
+async def eliminar_borrador(db: AsyncSession, actor: Actor, id_solicitud: int) -> None:
+    """Solo quien la registró y mientras es borrador: se borra con sus adjuntos (base y bucket)."""
+    s = await obtener(db, actor, id_solicitud)
+    exigir(s.id_usuario_solicitante == actor.id_usuario, "Solo quien registró la solicitud puede eliminarla")
+    if s.estado_demanda != BORRADOR:
+        raise BusinessRuleError("La solicitud ya se envió: retírala en lugar de eliminarla")
+    auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="baja", resumen=f"Eliminó el borrador «{s.titulo}»")
+    await db.delete(s)  # sus documentos se van en cascada
+    await db.commit()
+    try:
+        await almacenamiento.borrar_prefijo(f"solicitudes/{id_solicitud}/")
+    except Exception:  # noqa: BLE001 — el borrador ya no existe; los objetos quedan huérfanos en el bucket
+        log.warning("No se pudieron borrar del bucket los adjuntos del borrador %s", id_solicitud, exc_info=True)
 
 
 async def retirar(db: AsyncSession, actor: Actor, id_solicitud: int) -> SolicitudRead:
@@ -254,13 +324,15 @@ async def capacidad_vs_demanda(db: AsyncSession, actor: Actor, meses: int = 6) -
                 comprometido[_mes(s.inicio)] += s.horas_asignadas
         demanda: dict[str, Decimal] = defaultdict(lambda: CERO)
         for s in solicitudes:
-            if s.departamento != depto.value or not s.horas_estimadas:
+            if depto.value not in s.departamentos or not s.horas_estimadas:
                 continue
+            # Las horas son el total de la solicitud: cada departamento carga su parte igual.
+            horas = s.horas_estimadas / len(s.departamentos)
             fin = _mes(s.fecha_deseada) if s.fecha_deseada and s.fecha_deseada >= hoy else None
             tramo = [m for m in lista_meses if fin is None or m <= fin] if fin else lista_meses[:3]
             tramo = tramo or lista_meses[:1]
             for m in tramo:
-                demanda[m] += s.horas_estimadas / len(tramo)
+                demanda[m] += horas / len(tramo)
         resultado.append(CapacidadDepartamento(
             departamento=depto, personas=len(personas),
             meses=[MesCapacidad(mes=m, capacidad=Decimal(capacidad[m]).quantize(Decimal("0.1")),

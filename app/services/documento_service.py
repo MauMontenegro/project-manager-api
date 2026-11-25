@@ -10,8 +10,8 @@
   sus versiones y queda el rastro en la tabla y en la bitácora.
 - En un proyecto cerrado (Completado o Cancelado) los documentos son de solo lectura. Las tareas de operación
   (sin proyecto) no llevan documentos.
-- Adjuntos de una solicitud (`id_solicitud`): los ve quien ve la solicitud; los suben el solicitante mientras puede
-  editarla y los evaluadores mientras no se resuelve. Al aprobarla pasan al proyecto (desde ahí siguen sus reglas) y
+- Adjuntos de una solicitud (`id_solicitud`): los ve quien ve la solicitud; los suben o quitan el solicitante mientras es
+  borrador y los evaluadores mientras no se resuelve. Al aprobarla pasan al proyecto (desde ahí siguen sus reglas) y
   la solicitud los sigue mostrando.
 - En el bucket: `proyectos/{id_proyecto}/{uuid}` o `solicitudes/{id_solicitud}/{uuid}`; el nombre original solo vive
   en la base y se aplica al descargar.
@@ -71,7 +71,7 @@ EN_LINEA = frozenset({
 VIGENCIA_PENDIENTE = timedelta(days=1)
 MSG_SUBIR = "Solo quien gestiona el proyecto o la persona asignada a la tarea pueden subir documentos"
 MSG_ELIMINAR = "Solo quien subió el documento o quien gestiona el proyecto pueden eliminarlo"
-MSG_ADJUNTAR = "La solicitud ya se resolvió o está en análisis: sus adjuntos los agregan los evaluadores"
+MSG_ADJUNTAR = "La solicitud ya se envió o se resolvió: sus adjuntos los cambian los evaluadores"
 
 
 def max_bytes() -> int:
@@ -185,7 +185,7 @@ async def _leer(db: AsyncSession, actor: Actor, docs: list[Documento], versiones
         es_autor = actor.id_usuario is not None and actor.id_usuario == autor
         if d.id_proyecto is None:
             s = solicitudes[d.id_solicitud]
-            puede = s.estado_demanda not in demanda_service.RESUELTAS and (actor.gestiona_equipo or es_autor)
+            puede = demanda_service.admite_adjuntos(actor, s)
         else:
             p = proyectos[d.id_proyecto]
             puede = EstadoProyecto(p.estado_proyecto) not in ESTADOS_FINALES and (actor.gestiona_proyecto(p) or es_autor)
@@ -239,10 +239,7 @@ async def listar_solicitud(db: AsyncSession, actor: Actor, id_solicitud: int) ->
 
 async def _subida_solicitud(db: AsyncSession, actor: Actor, id_solicitud: int, anterior: Documento | None) -> SolicitudDemanda:
     s = await demanda_service.obtener(db, actor, id_solicitud)
-    autor = (await _primeros(db, {anterior.id_grupo})).get(anterior.id_grupo) if anterior else None
-    exigir(demanda_service.admite_adjuntos(actor, s) or (
-        anterior is not None and s.estado_demanda not in demanda_service.RESUELTAS and actor.id_usuario == autor
-    ), MSG_ADJUNTAR)
+    exigir(demanda_service.admite_adjuntos(actor, s), MSG_ADJUNTAR)
     return s
 
 
@@ -359,9 +356,9 @@ async def eliminar(db: AsyncSession, actor: Actor, id_documento: int) -> None:
     es_autor = actor.id_usuario is not None and actor.id_usuario == autor
     if doc.id_proyecto is None:
         s = await db.get(SolicitudDemanda, doc.id_solicitud)
-        exigir(actor.gestiona_equipo or es_autor, MSG_ELIMINAR)
         if s.estado_demanda in demanda_service.RESUELTAS:
             raise BusinessRuleError("La solicitud ya se resolvió: sus adjuntos son de solo lectura")
+        exigir(demanda_service.admite_adjuntos(actor, s), MSG_ADJUNTAR)
     else:
         proyecto = await db.get(Proyecto, doc.id_proyecto)
         exigir(actor.gestiona_proyecto(proyecto) or es_autor, MSG_ELIMINAR)

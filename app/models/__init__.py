@@ -3,11 +3,12 @@ from app.models.configuracion import ConfiguracionLaboral
 from app.models.control import (
     BeneficioRealizado, GastoProyecto, LeccionAprendida, LineaBaseProyecto, RegistroHoras, ReporteEstatus, Riesgo, SolicitudCambio,
 )
-from app.models.demanda import AvisoSolicitud, SolicitudDemanda
+from app.models.demanda import AvisoSolicitud, SolicitudDemanda, TipoProyecto
 from app.models.departamento import Etiqueta, PlantillaEtapa, PlantillaProyecto
 from app.models.documento import Documento
 from app.models.equipo import Ausencia, Bitacora, Skill, UsuarioSkill
 from app.models.equipo_trabajo import EquipoTrabajo
+from app.models.ia import PromptIA
 from app.models.operacion import (
     BloqueoInterrupcion, ComentarioTarea, EtapaProyecto, HitoEntregable, Mencion, ReprogramacionTarea,
     Tarea, TareaDependencia,
@@ -55,12 +56,14 @@ __all__ = [
     "PlantillaEtapa",
     "PlantillaProyecto",
     "Proveedor",
+    "PromptIA",
     "Proyecto",
     "Puesto",
     "ProyectoEmpresaImpactada",
     "ReprogramacionTarea",
     "Skill",
     "SolicitudDemanda",
+    "TipoProyecto",
     "Tarea",
     "TareaDependencia",
     "TareaRecurrente",

@@ -123,7 +123,7 @@ Los valores se envían y reciben **tal cual** se muestran aquí.
 | `ResponsableOrigen` | `DTI`, `Cliente`, `Tercero` |
 | `EstadoPago` (calculado) | `Programado`, `Liberado`, `Pagado` |
 
-Enums del modelo de datos que **aún no tienen endpoints** (para futuras pantallas): `EstadoDemanda` (`Solicitado`, `Analizado`, `Priorizado`, `Esperando Capacidad`, `Planeado`, `En Ejecución`, `Rechazado`), `EstadoHito` (`Pendiente`, `Entregado`, `Aprobado`, `Atrasado`), `EstadoCompromiso` (`Pendiente`, `Cumplido`, `Vencido`, `Cancelado`), `TipoDependencia` (`Bloqueante`, `Secuencial`, `Informativa`).
+Enums del modelo de datos que **aún no tienen endpoints** (para futuras pantallas): `EstadoHito` (`Pendiente`, `Entregado`, `Aprobado`, `Atrasado`), `EstadoCompromiso` (`Pendiente`, `Cumplido`, `Vencido`, `Cancelado`), `TipoDependencia` (`Bloqueante`, `Secuencial`, `Informativa`).
 
 ---
 

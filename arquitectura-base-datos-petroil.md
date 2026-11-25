@@ -141,7 +141,7 @@ Fase preliminar de captura de iniciativas.
 | `id_area` | `BIGINT` | No | `FK -> area(id_area)` | Área solicitante principal. |
 | `descripcion_necesidad` | `TEXT` | No | — | Redacción detallada del requerimiento. |
 | `fecha_solicitud` | `TIMESTAMPTZ` | No | `DEFAULT CURRENT_TIMESTAMP` | Fecha y hora de captura. |
-| `estado_demanda` | `VARCHAR(50)` | No | `CHECK (estado_demanda IN ('Solicitado', 'Analizado', 'Priorizado', 'Esperando Capacidad', 'Planeado', 'En Ejecución', 'Rechazado'))` | Fase en el flujo de demanda. |
+| `estado_demanda` | `VARCHAR(50)` | No | `CHECK (estado_demanda IN ('Borrador', 'Solicitado', 'En Análisis', 'En Ejecución', 'Rechazado', 'Retirada'))` | Fase en el flujo de demanda; la asigna el sistema (al enviar, al abrirla un evaluador, al aprobar, rechazar o retirar). |
 
 ### 3.5. Tabla: `proyecto`
 Registro maestro de iniciativas aprobadas.
