@@ -5,9 +5,11 @@ tenant y se busca en el Equipo por correo y, si no, por número de empleado (la 
 número en `email` o `username`, como `100` + el número a 4 dígitos). Se liga solo si hay exactamente una persona
 activa y sin otra cuenta; nunca por nombre ni RFC.
 
-Solo cuenta lo que Auth0 garantiza: el correo, si está verificado (`email_verified`). El número de empleado lo puede
-elegir quien se registra en una conexión con registro abierto, así que esa liga se activa con AUTH0_LIGAR_POR_NUMERO
-solo cuando la conexión de empleados es la única habilitada en la aplicación de Auth0 y no permite registrarse.
+Se confía en el correo aunque `email_verified` sea falso: la aplicación de Auth0 solo tiene la conexión
+`petroil-employees`, sin registro abierto (verificado el 2026-11-25 en su configuración pública), así que el correo lo
+pone Petroil al crear la cuenta y nadie lo puede elegir. Si se habilita otra conexión con registro en esa aplicación,
+hay que volver a exigir `email_verified`. La liga por número (AUTH0_LIGAR_POR_NUMERO) sigue apagada: en `/userinfo`
+no viene un número confiable.
 """
 from dataclasses import dataclass
 
@@ -45,7 +47,7 @@ def normalizar_numero(valor: str) -> str:
 def identificadores(info: dict, por_numero: bool = False) -> Identificadores:
     email = str(info.get("email") or "").strip()
     username = str(info.get("username") or "").strip()
-    correo = email.lower() if "@" in email and info.get("email_verified") is True else None
+    correo = email.lower() if "@" in email else None
     numero = next((normalizar_numero(v) for v in (email, username) if v.isdigit()), None) if por_numero else None
     return Identificadores(correo=correo, numero=numero, mostrado=email or username or str(info.get("name") or ""))
 

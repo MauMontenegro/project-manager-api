@@ -25,10 +25,10 @@ def test_correo_y_username():
     assert i.numero == "123"
 
 
-def test_correo_sin_verificar_no_liga():
-    i = identificadores({"email": "director@petroil.com.mx", "email_verified": False})
-    assert i.correo is None
-    assert i.mostrado == "director@petroil.com.mx"
+def test_correo_sin_verificar_si_liga():
+    # En petroil-employees (sin registro) el correo lo pone Petroil al crear la cuenta; nadie lo verifica por enlace.
+    i = identificadores({"email": "Mauro@Petroil.com.mx", "email_verified": False})
+    assert i.correo == "mauro@petroil.com.mx"
 
 
 def test_numero_no_liga_si_no_esta_habilitado():
