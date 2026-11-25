@@ -20,18 +20,28 @@ OTRA_LLAVE = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 def tenant(monkeypatch):
     monkeypatch.setattr(settings, "AUTH0_DOMAIN", DOMINIO)
     monkeypatch.setattr(settings, "AUTH0_AUDIENCE", AUDIENCE)
-    # El JWKS del tenant: siempre la llave pública de LLAVE.
-    monkeypatch.setattr(auth0, "_jwks", lambda: SimpleNamespace(
-        get_signing_key_from_jwt=lambda _token: SimpleNamespace(key=LLAVE.public_key())
-    ))
+    # El JWKS del tenant: la llave pública de LLAVE con kid "k1". Cuenta las descargas forzadas.
+    jwks = JwksFalso()
+    monkeypatch.setattr(auth0, "_jwks", lambda: jwks)
+    monkeypatch.setattr(auth0, "_ultima_recarga", float("-inf"))
+    return jwks
 
 
-def _token(llave=LLAVE, algoritmo="RS256", **cambios) -> str:
+class JwksFalso:
+    def __init__(self):
+        self.recargas = 0
+
+    def get_signing_keys(self, refresh: bool = False):
+        self.recargas += refresh
+        return [SimpleNamespace(key_id="k1", key=LLAVE.public_key())]
+
+
+def _token(llave=LLAVE, algoritmo="RS256", kid="k1", **cambios) -> str:
     claims = {
         "iss": f"https://{DOMINIO}/", "aud": AUDIENCE, "sub": "auth0|abc",
         "exp": datetime.now(UTC) + timedelta(hours=1), **cambios,
     }
-    return jwt.encode(claims, llave, algorithm=algoritmo, headers={"kid": "k1"})
+    return jwt.encode(claims, llave, algorithm=algoritmo, headers={"kid": kid})
 
 
 def test_token_valido_devuelve_claims():
@@ -67,3 +77,16 @@ def test_hs256_es_401():
 def test_emisor_normaliza_dominio(monkeypatch, dominio):
     monkeypatch.setattr(settings, "AUTH0_DOMAIN", dominio)
     assert auth0.emisor() == "https://petroil-dev.auth0.com/"
+
+
+def test_kid_desconocido_recarga_las_llaves_una_sola_vez(tenant):
+    # Tokens con kid inventado no deben obligar a descargar el JWKS en cada petición.
+    for _ in range(5):
+        with pytest.raises(UnauthorizedError):
+            auth0.verificar_token(_token(kid="inventado"))
+    assert tenant.recargas == 1
+
+
+def test_token_valido_no_recarga_las_llaves(tenant):
+    auth0.verificar_token(_token())
+    assert tenant.recargas == 0

@@ -4,6 +4,10 @@ Se reconoce por `usuario.id_auth0`. En su primer acceso todavía no está ligada
 tenant y se busca en el Equipo por correo y, si no, por número de empleado (la conexión de empleados a veces trae el
 número en `email` o `username`, como `100` + el número a 4 dígitos). Se liga solo si hay exactamente una persona
 activa y sin otra cuenta; nunca por nombre ni RFC.
+
+Solo cuenta lo que Auth0 garantiza: el correo, si está verificado (`email_verified`). El número de empleado lo puede
+elegir quien se registra en una conexión con registro abierto, así que esa liga se activa con AUTH0_LIGAR_POR_NUMERO
+solo cuando la conexión de empleados es la única habilitada en la aplicación de Auth0 y no permite registrarse.
 """
 from dataclasses import dataclass
 
@@ -12,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth0 import emisor
+from app.core.config import settings
 from app.core.exceptions import ForbiddenError, ServiceUnavailableError
 from app.models.enums import TipoRecurso
 from app.models.equipo import Bitacora
@@ -37,11 +42,11 @@ def normalizar_numero(valor: str) -> str:
     return v.lstrip("0") or "0"
 
 
-def identificadores(info: dict) -> Identificadores:
+def identificadores(info: dict, por_numero: bool = False) -> Identificadores:
     email = str(info.get("email") or "").strip()
     username = str(info.get("username") or "").strip()
-    correo = email.lower() if "@" in email else None
-    numero = next((normalizar_numero(v) for v in (email, username) if v.isdigit()), None)
+    correo = email.lower() if "@" in email and info.get("email_verified") is True else None
+    numero = next((normalizar_numero(v) for v in (email, username) if v.isdigit()), None) if por_numero else None
     return Identificadores(correo=correo, numero=numero, mostrado=email or username or str(info.get("name") or ""))
 
 
@@ -78,15 +83,19 @@ async def _candidatos(db: AsyncSession, ident: Identificadores) -> list[Usuario]
     return []
 
 
+async def _por_cuenta(db: AsyncSession, sub: str) -> Usuario | None:
+    return await db.scalar(select(Usuario).where(Usuario.id_auth0 == sub))
+
+
 async def persona_de(db: AsyncSession, sub: str, token: str) -> Usuario:
     """La persona del Equipo de esta cuenta; la liga en su primer acceso. `403` si no tiene acceso."""
-    usuario = await db.scalar(select(Usuario).where(Usuario.id_auth0 == sub))
+    usuario = await _por_cuenta(db, sub)
     if usuario is not None:
         if not usuario.activo or usuario.tipo_recurso == TipoRecurso.ACTIVO.value:
             raise ForbiddenError(CUENTA_INACTIVA)
         return usuario
 
-    ident = identificadores(await _userinfo(token))
+    ident = identificadores(await _userinfo(token), por_numero=settings.AUTH0_LIGAR_POR_NUMERO)
     candidatos = await _candidatos(db, ident)
     elegibles = [u for u in candidatos if elegible(u)]
     if len(elegibles) != 1:

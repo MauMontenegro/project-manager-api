@@ -7,22 +7,32 @@ from app.services.auth0_service import elegible, identificadores, normalizar_num
 
 
 def test_correo_en_minusculas():
-    i = identificadores({"email": "Mauro@Petroil.com.mx"})
+    i = identificadores({"email": "Mauro@Petroil.com.mx", "email_verified": True})
     assert i.correo == "mauro@petroil.com.mx"
     assert i.numero is None
 
 
 def test_email_con_numero_de_empleado():
-    i = identificadores({"email": "1001234"})
+    i = identificadores({"email": "1001234"}, por_numero=True)
     assert i.numero == "1234"
     assert i.correo is None
     assert i.mostrado == "1001234"
 
 
 def test_correo_y_username():
-    i = identificadores({"email": "x@petroil.com.mx", "username": "1000123"})
+    i = identificadores({"email": "x@petroil.com.mx", "email_verified": True, "username": "1000123"}, por_numero=True)
     assert i.correo == "x@petroil.com.mx"
     assert i.numero == "123"
+
+
+def test_correo_sin_verificar_no_liga():
+    i = identificadores({"email": "director@petroil.com.mx", "email_verified": False})
+    assert i.correo is None
+    assert i.mostrado == "director@petroil.com.mx"
+
+
+def test_numero_no_liga_si_no_esta_habilitado():
+    assert identificadores({"username": "1001234"}).numero is None
 
 
 def test_rfc_no_se_usa():

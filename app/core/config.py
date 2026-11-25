@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # Login corporativo (Auth0 de Petroil): tenant y API (audience) para los que se emiten los tokens.
     AUTH0_DOMAIN: str = ""
     AUTH0_AUDIENCE: str = ""
+    # Ligar en el primer acceso también por número de empleado. Solo si la conexión de empleados es la única
+    # habilitada en la aplicación de Auth0 y no permite registrarse (si no, cualquiera elegiría el número de otro).
+    AUTH0_LIGAR_POR_NUMERO: bool = False
     # Vida del token que la app entrega al asistente de IA (solo lectura, en nombre de la persona).
     ASISTENTE_TOKEN_MINUTOS: int = 15
     # Servidor del agente (project-manager-agent). Vacío: el asistente no está disponible en la app.
