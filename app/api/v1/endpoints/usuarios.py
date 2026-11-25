@@ -7,9 +7,8 @@ from app.core.database import get_db
 from app.core.security import CurrentActor
 from app.models.enums import Departamento, NivelSkill, TipoRecurso
 from app.schemas.equipo import AsignacionPersonaRead, AusenciaCreate, AusenciaRead, BitacoraRead
-from app.schemas.auth import PasswordTemporal, RestablecerPasswordIn
 from app.schemas.usuario import UsuarioCreate, UsuarioRead, UsuarioUpdate
-from app.services import auditoria_service, auth_service, equipo_service, usuario_service
+from app.services import auditoria_service, equipo_service, usuario_service
 
 router = APIRouter(prefix="/usuarios", tags=["Usuarios"])
 
@@ -69,13 +68,6 @@ async def desactivar_usuario(id_usuario: int, db: DbSession, actor: CurrentActor
     """Baja lógica (`activo = false`); el registro se conserva por sus referencias históricas."""
     await usuario_service.desactivar_usuario(db, actor, id_usuario)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.post("/{id_usuario}/password", response_model=PasswordTemporal)
-async def restablecer_password(id_usuario: int, data: RestablecerPasswordIn, db: DbSession, actor: CurrentActor):
-    """Asigna una contraseña temporal (la indicada o una generada) que la persona debe cambiar al entrar.
-    Administrador: a cualquiera. Gerente: a su departamento, salvo Administradores, Directores y Gerentes."""
-    return PasswordTemporal(password_temporal=await auth_service.restablecer_password(db, actor, id_usuario, data.nueva))
 
 
 @router.get("/{id_usuario}/asignaciones", response_model=list[AsignacionPersonaRead])

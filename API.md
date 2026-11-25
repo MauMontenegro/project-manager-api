@@ -7,7 +7,7 @@ Documento de referencia para el desarrollo del frontend. Describe convenciones, 
 - **Documentación interactiva (OpenAPI):** `/docs` (Swagger) y `/openapi.json` (útil para generar clientes tipados)
 - **Health check:** `GET /health` → `{"status": "ok"}`
 - **Formato:** JSON (`Content-Type: application/json`)
-- **Autenticación:** `Authorization: Bearer <token>` en todo `/api/v1` (salvo `POST /auth/login`): la sesión que emite `POST /auth/login` (correo y contraseña). Con `AUTH_ENABLED=false` (desarrollo) no se pide token y cada petición actúa como un Administrador local; con `LOCAL_ID_USUARIO=<id>` ese Administrador local es esa persona del Equipo (para probar perfil, tareas propias y menciones). Ver §2.5.
+- **Autenticación:** `Authorization: Bearer <token>` en todo `/api/v1`: el access token del login corporativo (Auth0 de Petroil). Con `AUTH_ENABLED=false` (desarrollo) no se pide token y cada petición actúa como un Administrador local; con `LOCAL_ID_USUARIO=<id>` ese Administrador local es esa persona del Equipo (para probar perfil, tareas propias y menciones). Ver §2.5.
 - **CORS:** permitido para `http://localhost:3000` y `http://localhost:5173` (configurable con `CORS_ORIGINS`).
 
 ---
@@ -73,12 +73,11 @@ El frontend debe distinguir ambos 422 comprobando si `detail` es `string` o `arr
 
 ### 2.5 Autenticación y permisos
 
-**Correo y contraseña.** `POST /auth/login` `{correo, password}` → `{access_token, token_type: "bearer", expira, password_temporal}`. La sesión es un JWT HS256 firmado con `SECRET_KEY` (obligatoria con `AUTH_ENABLED=true`, ≥ 32 caracteres) que dura `SESION_HORAS` (12 por defecto). Lleva la versión de la contraseña: al cambiarla o restablecerla, las sesiones anteriores dan `401`; también si la persona se desactiva. Contraseñas con hash scrypt; nunca salen de la API (`UsuarioRead.tiene_password` indica si ya tiene una). Reglas: 8–128 caracteres, letras y números, distinta del correo y del nombre. Tras 5 intentos fallidos con un correo en 15 minutos → `429`. El mensaje de error no distingue si el correo existe.
+**Login corporativo (Auth0).** La app obtiene el access token de Auth0 (`AUTH0_DOMAIN`, `AUTH0_AUDIENCE`) y lo manda en cada petición. La API valida firma RS256 contra el JWKS del tenant, emisor, audience y vigencia (`401` si algo falla) y reconoce a la persona por su cuenta de Auth0.
 
-- **Contraseña temporal** (`password_temporal` en `/sesion`): la asigna otra persona; mientras no se cambie, solo se permiten `GET /sesion` y `POST /auth/password` (lo demás → `403`).
-- `POST /auth/password` `{actual, nueva}` → nueva sesión (`SesionToken`); cierra las demás. Registra en la bitácora.
-- `POST /usuarios/{id}/password` `{nueva?}` → `{password_temporal}` (sin `nueva`, la genera: 12 caracteres). Administrador: a cualquiera; Gerente: a su departamento salvo Administradores y Gerentes; nunca a uno mismo. Solo personas activas con correo. Registra en la bitácora.
-- Arranque (o si nadie puede entrar): `docker compose exec api python -m app.cli.password <correo>` imprime una temporal.
+- **Primer acceso:** la cuenta aún no está ligada. La API consulta `/userinfo` del tenant y busca en el Equipo por correo y, si no, por número de empleado (`numero_empleado`; la conexión de empleados puede traer `100` + el número). Se liga solo si hay exactamente una persona activa sin otra cuenta; queda en la bitácora (`accion="auth0"`). Sin coincidencia → `403` «No tienes acceso a este sistema…» con lo que tecleó la persona; persona inactiva → `403`; `/userinfo` no responde → `503`.
+- **Token del asistente:** JWT HS256 de solo lectura firmado con `SECRET_KEY` (ver §asistente); solo `GET` a las rutas de consulta.
+- Arranque (o si nadie puede administrar): `docker compose exec api python -m app.cli.alta_admin <correo> "Nombre"`.
 
 Con `AUTH_ENABLED=false`, la sesión actúa como la persona `LOCAL_ID_USUARIO` **con su rol** (cambiándolo se prueba cada perfil); sin ella, como un Administrador local.
 

@@ -102,14 +102,10 @@ class Usuario(Base):
     )
     fecha_fin_contrato: Mapped[date | None] = mapped_column(Date)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
-    # Inicio de sesión con contraseña (hash scrypt; nunca se expone). Temporal: se exige cambiarla al entrar.
+    # Del login con contraseña, ya retirado (se entra con Auth0): se conservan sin uso para no perder los datos.
     password_hash: Mapped[str | None] = mapped_column(String(255))
     password_temporal: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     password_actualizada: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-    @property
-    def tiene_password(self) -> bool:
-        return self.password_hash is not None
 
     @property
     def nombre_proveedor(self) -> str | None:

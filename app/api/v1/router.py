@@ -1,14 +1,13 @@
 from fastapi import APIRouter, Depends
 
 from app.api.v1.endpoints import (
-    asistente, auth, bloqueos, calendario_google, calendario_proyectos, catalogos, colaboracion, configuracion, contratos, control, departamentos, documentos, envios, equipo,
+    asistente, bloqueos, calendario_google, calendario_proyectos, catalogos, colaboracion, configuracion, contratos, control, departamentos, documentos, envios, equipo,
     equipos_trabajo, historial, hitos, ia, portafolio, proveedores, proyectos, recurrentes, reportes, tareas, usuarios,
 )
 from app.core.security import get_actor
 
 # Toda la API exige sesión; las reglas por rol se aplican en los servicios.
 api_router = APIRouter(dependencies=[Depends(get_actor)])
-api_router.include_router(auth.router)
 api_router.include_router(asistente.router)
 api_router.include_router(ia.router)
 api_router.include_router(catalogos.router)
@@ -36,7 +35,6 @@ api_router.include_router(calendario_google.router)
 
 # Sin sesión: solo el inicio de sesión.
 public_router = APIRouter()
-public_router.include_router(auth.publico)
 public_router.include_router(envios.publico)
 public_router.include_router(reportes.publico)
 public_router.include_router(calendario_google.publico)

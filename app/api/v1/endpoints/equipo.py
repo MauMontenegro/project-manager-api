@@ -34,7 +34,6 @@ async def sesion(actor: CurrentActor):
         rol=actor.rol,
         departamento=actor.departamento,
         auth_habilitada=settings.AUTH_ENABLED,
-        password_temporal=actor.password_temporal,
         asistente_disponible=bool(settings.ASISTENTE_URL) and actor.id_usuario is not None and actor.vista_de is None,
         vista_de=actor.vista_de,
     )

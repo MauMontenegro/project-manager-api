@@ -46,7 +46,7 @@ Proyecto → *Settings → CI/CD → Variables → Add variable*:
 | `APP_DATABASE_URL` | Variable | ver abajo | Protected |
 | `CORS_ORIGINS` | Variable | `["https://tu-frontend.com"]` (JSON) | |
 | `RUN_EXTRA_FLAGS` | Variable (opcional) | flags extra de `gcloud run`, p. ej. red VPC | |
-| `AUTH_ENABLED` | Variable | `true` para exigir inicio de sesión (correo y contraseña). Default `false`: **la API queda abierta**. | |
+| `AUTH_ENABLED` | Variable | `true` para exigir inicio de sesión (Auth0 de Petroil). Default `false`: **la API queda abierta**. | |
 | `ASISTENTE_URL` | Variable (opcional) | URL del servicio `project-manager-agent[-dev]` en Cloud Run. Vacío: la app no muestra el asistente. | |
 | `RUN_SERVICE_ACCOUNT` | Variable (opcional) | Cuenta de servicio con la que corre la API. Debe poder leer los secretos y debe ser la que tiene `run.invoker` sobre el agente. | |
 
@@ -108,8 +108,9 @@ La API aún **no tiene autenticación propia**. Un navegador no puede enviar un 
 - **El servicio no conecta a la BD:** revisa que `APP_DATABASE_URL` esté completa y bien codificada, y que la BD sea alcanzable desde Cloud Run (firewall, VPC egress).
 - **Migración fallida:** el contenedor no arranca, la revisión nueva falla y Cloud Run sigue sirviendo la anterior; revisa los logs de la revisión en Cloud Run → Revisiones.
 
-## Autenticación (correo y contraseña)
+## Autenticación (Auth0 de Petroil)
 
-1. API: `AUTH_ENABLED=true` y `SECRET_KEY` (secreto `pm-api-secret-key`).
-2. Frontend: construir la imagen con `--build-arg VITE_AUTH_ENABLED=true`.
-3. Primer Administrador: `python -m app.cli.password <correo> --crear "Nombre"` imprime una contraseña temporal. Después, cada gerente asigna temporales a su equipo desde la app.
+1. API: `AUTH_ENABLED=true`, `AUTH0_DOMAIN`, `AUTH0_AUDIENCE` y `SECRET_KEY` (firma el token del asistente; secreto `pm-api-secret-key`).
+2. Frontend: construir la imagen con `--build-arg VITE_AUTH_ENABLED=true` y `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, `VITE_AUTH0_AUDIENCE`.
+3. En Auth0, la aplicación SPA debe tener `https://<front>/auth/callback` en Allowed Callback URLs y `https://<front>` en Logout URLs y Web Origins.
+4. Primer Administrador: `python -m app.cli.alta_admin <correo> "Nombre"`. Entra con su cuenta corporativa y queda ligada en su primer acceso.

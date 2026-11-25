@@ -1,8 +1,8 @@
 """Autenticación y política de permisos del Equipo.
 
-Toda la API exige un `Actor`. Se acepta la sesión que emite esta API al entrar con correo y contraseña
-(HS256, `SECRET_KEY`). Con `AUTH_ENABLED=false` el actor es un Administrador local, de modo que el desarrollo
-no depende de ella.
+Toda la API exige un `Actor`. Se acepta el access token del login corporativo (Auth0 de Petroil, ver
+`app/core/auth0.py`) y el token de solo lectura que esta API emite para el asistente (HS256, `SECRET_KEY`). Con
+`AUTH_ENABLED=false` el actor es un Administrador local, de modo que el desarrollo no depende de ellos.
 """
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,12 +13,15 @@ import re
 import jwt
 from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
+from app.core.auth0 import verificar_token
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenError, UnauthorizedError
 from app.models.enums import Departamento, RolSistema, TipoRecurso
 from app.models.organizacion import Usuario
+from app.services import auth0_service
 
 EMISOR_LOCAL = "petroil-pm"
 
@@ -32,8 +35,6 @@ class Actor:
     correo: str | None
     rol: RolSistema
     departamento: Departamento | None
-    # Entró con una contraseña temporal: solo puede consultar su sesión y cambiarla.
-    password_temporal: bool = False
     # La petición la hace el asistente de IA en nombre de la persona (token de solo lectura).
     asistente: bool = False
     # Un Administrador ve la plataforma como esta persona («Ver como», solo lectura): su nombre.
@@ -101,23 +102,6 @@ def exigir(condicion: bool, mensaje: str = "No tienes permiso para realizar esta
         raise ForbiddenError(mensaje)
 
 
-def _version_password(usuario: Usuario) -> int:
-    return int(usuario.password_actualizada.timestamp() * 1000) if usuario.password_actualizada else 0
-
-
-def emitir_sesion(usuario: Usuario) -> tuple[str, datetime]:
-    """Token de sesión tras entrar con contraseña. Lleva la versión de la contraseña: al cambiarla o
-    restablecerla, las sesiones anteriores dejan de valer."""
-    ahora = datetime.now(UTC)
-    expira = ahora + timedelta(hours=settings.SESION_HORAS)
-    token = jwt.encode(
-        {"iss": EMISOR_LOCAL, "sub": str(usuario.id_usuario), "iat": ahora, "exp": expira, "pwv": _version_password(usuario)},
-        settings.SECRET_KEY,
-        algorithm="HS256",
-    )
-    return token, expira
-
-
 # Token del asistente de IA: de una persona, de vida corta y solo para consultar (GET) estas rutas. Así el agente
 # ve exactamente lo que ve la persona y no puede modificar nada aunque se le "convenza" de hacerlo.
 ALCANCE_ASISTENTE = "asistente:lectura"
@@ -136,7 +120,7 @@ def emitir_token_asistente(usuario: Usuario) -> tuple[str, datetime]:
     token = jwt.encode(
         {
             "iss": EMISOR_LOCAL, "sub": str(usuario.id_usuario), "iat": ahora, "exp": expira,
-            "pwv": _version_password(usuario), "scope": ALCANCE_ASISTENTE,
+            "scope": ALCANCE_ASISTENTE,
         },
         settings.SECRET_KEY,
         algorithm="HS256",
@@ -144,11 +128,8 @@ def emitir_token_asistente(usuario: Usuario) -> tuple[str, datetime]:
     return token, expira
 
 
-# Lo único permitido con una contraseña temporal (además de entrar).
-_RUTAS_CON_TEMPORAL = {f"{settings.API_V1_PREFIX}/sesion", f"{settings.API_V1_PREFIX}/auth/password"}
-
-
-async def _actor_sesion_local(db: AsyncSession, token: str, ruta: str, metodo: str) -> Actor:
+async def _actor_asistente(db: AsyncSession, token: str, ruta: str, metodo: str) -> Actor:
+    """Token de solo lectura que esta API emitió para el asistente, en nombre de una persona."""
     try:
         claims = jwt.decode(
             token, settings.SECRET_KEY, algorithms=["HS256"], issuer=EMISOR_LOCAL,
@@ -157,24 +138,15 @@ async def _actor_sesion_local(db: AsyncSession, token: str, ruta: str, metodo: s
         id_usuario = int(claims["sub"])
     except (jwt.PyJWTError, ValueError) as exc:
         raise UnauthorizedError("Sesión inválida o expirada. Vuelve a iniciar sesión.") from exc
+    if claims.get("scope") != ALCANCE_ASISTENTE:
+        raise UnauthorizedError("Sesión inválida o expirada. Vuelve a iniciar sesión.")
 
-    asistente = claims.get("scope") == ALCANCE_ASISTENTE
     usuario = await db.get(Usuario, id_usuario)
-    if (
-        usuario is None or not usuario.activo or usuario.tipo_recurso == TipoRecurso.ACTIVO.value
-        # Sin contraseña no se entra, pero el token del asistente (p. ej. el de desarrollo) sí vale.
-        or (usuario.password_hash is None and not asistente) or claims.get("pwv") != _version_password(usuario)
-    ):
+    if usuario is None or not usuario.activo or usuario.tipo_recurso == TipoRecurso.ACTIVO.value:
         raise UnauthorizedError("Tu sesión ya no es válida. Vuelve a iniciar sesión.")
-    if asistente and (metodo != "GET" or not ruta.startswith(_RUTAS_ASISTENTE) or usuario.password_temporal):
+    if metodo != "GET" or not ruta.startswith(_RUTAS_ASISTENTE):
         raise ForbiddenError("El asistente solo puede consultar información")
-    if usuario.password_temporal and ruta not in _RUTAS_CON_TEMPORAL:
-        raise ForbiddenError("Cambia tu contraseña temporal para continuar")
-    return Actor(
-        id_usuario=usuario.id_usuario, nombre=usuario.nombre, correo=usuario.correo, rol=RolSistema(usuario.rol),
-        departamento=Departamento(usuario.departamento) if usuario.departamento else None,
-        password_temporal=usuario.password_temporal, asistente=asistente,
-    )
+    return _actor_de(usuario, asistente=True)
 
 
 def _actor_de(usuario: Usuario, **extra: Any) -> Actor:
@@ -218,7 +190,16 @@ async def get_actor(
         esquema, _, token = (authorization or "").partition(" ")
         if esquema.lower() != "bearer" or not token:
             raise UnauthorizedError("Falta el token de autenticación")
-        real = await _actor_sesion_local(db, token, request.url.path, request.method)
+        try:
+            algoritmo = jwt.get_unverified_header(token).get("alg")
+        except jwt.PyJWTError as exc:
+            raise UnauthorizedError("Sesión inválida o expirada. Vuelve a iniciar sesión.") from exc
+        if algoritmo == "HS256":
+            real = await _actor_asistente(db, token, request.url.path, request.method)
+        else:
+            # La primera vez descarga las llaves del tenant: fuera del event loop.
+            claims = await run_in_threadpool(verificar_token, token)
+            real = _actor_de(await auth0_service.persona_de(db, claims["sub"], token))
     if x_ver_como:
         return await _ver_como(db, real, x_ver_como, request.url.path, request.method)
     return real

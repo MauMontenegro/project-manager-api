@@ -107,8 +107,6 @@ class UsuarioRead(BaseModel):
     nombre_proveedor: str | None
     fecha_fin_contrato: date | None
     activo: bool
-    # Ya puede entrar con contraseña (la contraseña en sí nunca sale de la API).
-    tiene_password: bool = False
 
 
 class PuestoCreate(BaseModel):

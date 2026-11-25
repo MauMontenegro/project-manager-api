@@ -24,14 +24,12 @@ class Settings(BaseSettings):
     # Zona horaria de la empresa: define dónde empieza y termina cada día al medir bloqueos en días hábiles.
     ZONA_HORARIA: str = "America/Mexico_City"
 
-    # Autenticación: correo y contraseña (sesiones firmadas por esta API). Desactivada, toda petición actúa como un
+    # Autenticación: login corporativo con Auth0 de Petroil. Desactivada, toda petición actúa como un
     # Administrador local: útil solo en desarrollo.
     AUTH_ENABLED: bool = False
-    # Clave para firmar las sesiones (HS256). Obligatoria con AUTH_ENABLED: genera una con
-    # `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Cambiarla cierra todas las sesiones.
+    # Firma el token de solo lectura del asistente (HS256). Obligatoria con AUTH_ENABLED: genera una con
+    # `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
     SECRET_KEY: str = ""
-    # Duración de una sesión iniciada con contraseña.
-    SESION_HORAS: int = 12
     # Login corporativo (Auth0 de Petroil): tenant y API (audience) para los que se emiten los tokens.
     AUTH0_DOMAIN: str = ""
     AUTH0_AUDIENCE: str = ""
