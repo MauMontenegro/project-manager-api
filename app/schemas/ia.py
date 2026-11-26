@@ -20,6 +20,13 @@ class RedaccionSolicitud(BaseModel):
     faltantes: list[str] = Field(default_factory=list, description="Preguntas cortas sobre lo que falta para evaluarla")
 
 
+class DefinicionProyecto(BaseModel):
+    """Propuesta de la IA para la definición del proyecto al aprobar una solicitud: no se guarda."""
+    objetivo: str
+    alcance: str
+    fuera_de_alcance: str
+
+
 class PromptIARead(BaseModel):
     clave: str
     modulo: str = Field(description="Parte de la plataforma donde se usa")

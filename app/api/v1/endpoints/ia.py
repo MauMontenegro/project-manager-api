@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import TooManyRequestsError
 from app.core.security import CurrentActor, exigir
-from app.schemas.ia import EstadoIA, PromptIAIn, PromptIARead, RedaccionSolicitud, RedactarSolicitudIn
+from app.schemas.ia import DefinicionProyecto, EstadoIA, PromptIAIn, PromptIARead, RedaccionSolicitud, RedactarSolicitudIn
 from app.services import ia_service
 
 router = APIRouter(prefix="/ia", tags=["IA asistida"])
@@ -41,6 +41,13 @@ async def redactar_solicitud(data: RedactarSolicitudIn, db: DbSession, actor: Cu
     """Propone una redacción más clara del «Problema o necesidad» de una solicitud. No guarda nada."""
     _frenar(actor)
     return await ia_service.redactar_solicitud(db, data)
+
+
+@router.post("/definir-proyecto/{id_solicitud}", response_model=DefinicionProyecto)
+async def definir_proyecto(id_solicitud: int, db: DbSession, actor: CurrentActor):
+    """Propone objetivo, alcance y fuera de alcance del proyecto que nace de esta solicitud. No guarda nada."""
+    _frenar(actor)
+    return await ia_service.definir_proyecto(db, actor, id_solicitud)
 
 
 @router.get("/prompts", response_model=list[PromptIARead])
