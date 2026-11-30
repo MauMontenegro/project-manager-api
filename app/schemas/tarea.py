@@ -17,7 +17,7 @@ class TareaCreate(BaseModel):
     descripcion: str | None = None
     id_etapa: int | None = Field(default=None, description="Obligatoria, salvo en un proyecto conjunto (opcional, de sus etapas)")
     id_usuario: int = Field(
-        description="Persona con una asignación en el proyecto (en un conjunto, en alguno de sus subproyectos), responsable de la tarea"
+        description="Cualquier persona activa del sistema (no hace falta asignarla al proyecto), responsable de la tarea"
         " (si la realiza un proveedor, su supervisor interno)"
     )
     id_proveedor: int | None = Field(

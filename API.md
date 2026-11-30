@@ -528,7 +528,7 @@ Solo registros equivocados (quien gestiona el proyecto); un bloqueo real se resu
 | `titulo` | string | sí | 1–200 |
 | `descripcion` | string \| null | no | |
 | `id_etapa` | int \| null | sí, salvo conjunto | etapa del mismo proyecto; en un conjunto, `null` (`422` si se envía) |
-| `id_usuario` | int | sí | persona activa **con una asignación en el proyecto** (ser líder no basta); en un conjunto, asignada en algún subproyecto o líder del conjunto o de un subproyecto |
+| `id_usuario` | int | sí | cualquier persona **activa** del sistema; no hace falta asignarla antes al proyecto |
 | `horas_asignadas` | decimal | sí | ≥ 0; la suma de las tareas del proyecto no puede exceder `horas_presupuestadas` (no aplica en un conjunto) |
 | `fecha_inicio`, `fecha_fin` | date | sí | con ellas se reparte la carga semanal de la persona; fin no anterior al inicio. Las fechas del proyecto **no las limitan**: pasar de ellas cuenta como desfase |
 | `estado` | `EstadoTarea` | no | default `Pendiente` |
