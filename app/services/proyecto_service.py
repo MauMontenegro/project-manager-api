@@ -38,7 +38,8 @@ from app.schemas.proyecto import (
 )
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador pueden modificarlo"
-CAMPOS_CONSOLIDADOS = {"fecha_tentativa", "fecha_comprometida", "horas_presupuestadas"}
+# Un conjunto suma el presupuesto de sus subproyectos; sus fechas tentativa y comprometida son propias.
+CAMPOS_CONSOLIDADOS = {"horas_presupuestadas"}
 # Campos del proyecto que se comparan para la bitácora, con su nombre legible.
 ETIQUETAS_CAMPOS = {
     "nombre_proyecto": "Nombre", "problema_oportunidad": "Problema u oportunidad", "objetivo": "Objetivo",
@@ -245,8 +246,8 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
     await demanda_service.cerrar_aviso_encargado(db, solicitud.id_solicitud)
 
     await db.flush()
-    # El historial de fechas arranca con las iniciales (las de un conjunto se consolidan de sus subproyectos).
-    for p in proyecto.subproyectos if data.es_conjunto else [proyecto]:
+    # El historial de fechas arranca con las iniciales (del conjunto y de cada subproyecto).
+    for p in [proyecto, *(proyecto.subproyectos if data.es_conjunto else [])]:
         historial_fechas_service.registrar_iniciales(db, actor, p)
     # Los adjuntos de la solicitud pasan a ser documentos del proyecto (del conjunto, si lo es).
     await db.execute(
@@ -295,9 +296,11 @@ async def _registrar_edicion(db: AsyncSession, actor: Actor, proyecto: Proyecto,
 
 async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, data: ProyectoUpdate) -> Proyecto:
     proyecto = await obtener_proyecto(db, id_proyecto)
-    exigir(actor.edita_proyecto(proyecto), MSG_GESTION)
-    antes = _foto(proyecto)
     cambios = data.model_dump(exclude_unset=True)
+    # El coordinador de un conjunto también nombra a los líderes de sus subproyectos (solo eso).
+    solo_lider = cambios.keys() <= {"lider_id"} and actor.asigna_lider(proyecto)
+    exigir(actor.edita_proyecto(proyecto) or solo_lider, MSG_GESTION)
+    antes = _foto(proyecto)
 
     for campo in ("nombre_proyecto", "problema_oportunidad", "objetivo", "alcance", "fuera_de_alcance", "lider_id",
                   "departamento", "etiquetas"):
@@ -306,11 +309,11 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
 
     if proyecto.es_conjunto and (CAMPOS_CONSOLIDADOS | {"departamento"}) & cambios.keys():
         raise BusinessRuleError(
-            "Las fechas y el presupuesto de un proyecto conjunto se calculan a partir de sus subproyectos"
+            "El presupuesto de un proyecto conjunto se calcula a partir de sus subproyectos"
         )
 
     if "lider_id" in cambios and cambios["lider_id"] != proyecto.lider_id:
-        exigir(actor.asigna_lider(proyecto), "Solo el Gerente del departamento, el Director o el Administrador asignan al líder")
+        exigir(actor.asigna_lider(proyecto), "Solo el Gerente del departamento, el Director, el Administrador o el coordinador del conjunto asignan al líder")
         await _usuario_activo(db, cambios["lider_id"], "Líder")
 
     if set(CAMPOS_PRODUCT_OWNER) & cambios.keys():  # se reemplazan los cuatro
@@ -371,8 +374,10 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
         if "horas_presupuestadas" in cambios:  # con valor se fija a mano; null vuelve al cálculo automático
             proyecto.horas_presupuestadas_manual = cambios["horas_presupuestadas"] is not None
         await configuracion_service.aplicar_presupuesto(db, proyecto)
-        if CAMPOS_CONSOLIDADOS & cambios.keys():
+        if (CAMPOS_CONSOLIDADOS | set(historial_fechas_service.CAMPOS)) & cambios.keys():
             await tarea_service.validar_proyecto_contra_tareas(db, proyecto)
+    elif set(historial_fechas_service.CAMPOS) & cambios.keys() and proyecto.fecha_fin and proyecto.fecha_fin < proyecto.fecha_registro:
+        raise BusinessRuleError("La fecha de fin del proyecto no puede ser anterior a su registro")
 
     await _registrar_edicion(db, actor, proyecto, antes)
     await semaforo_service.recalcular(db, proyecto)

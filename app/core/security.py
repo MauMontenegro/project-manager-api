@@ -83,9 +83,13 @@ class Actor:
 
 
     def asigna_lider(self, proyecto: Any) -> bool:
-        """Nombrar o cambiar al líder: Administrador, Director o el Gerente del departamento (en un conjunto, el de un
-        departamento que participa). El líder no se reasigna a sí mismo. Requiere `subproyectos` ya cargados."""
+        """Nombrar o cambiar al líder: Administrador, Director, el Gerente del departamento (en un conjunto, el de un
+        departamento que participa) o, en un subproyecto, el coordinador de su conjunto. El líder no se reasigna a sí
+        mismo. Requiere `subproyectos` (y `padre`, en un subproyecto) ya cargados."""
         if self.alcance_total:
+            return True
+        padre = vars(proyecto).get("padre")  # sin carga perezosa: solo si ya viene cargado
+        if padre is not None and self.id_usuario is not None and self.id_usuario == padre.lider_id:
             return True
         if self.rol != RolSistema.GERENTE:
             return False

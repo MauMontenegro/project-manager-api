@@ -69,8 +69,7 @@ def aplicar(padre: Proyecto, hijos: list[Proyecto], generales: Sequence[ponderac
     padre.estado_proyecto = estado.value
     padre.porcentaje_avance = Decimal("100.00") if estado == EstadoProyecto.COMPLETADO else _avance(vigentes, generales)
     padre.fecha_inicio = min((h.fecha_inicio for h in hijos if h.fecha_inicio), default=None)
-    padre.fecha_tentativa = max((h.fecha_tentativa for h in hijos if h.fecha_tentativa), default=None)
-    padre.fecha_comprometida = max((h.fecha_comprometida for h in hijos if h.fecha_comprometida), default=None)
+    # Sus fechas tentativa y comprometida son propias (se editan en el conjunto, con su historial): no se consolidan.
     padre.fecha_real_cierre = (
         max((h.fecha_real_cierre for h in hijos if h.fecha_real_cierre), default=None)
         if estado in ESTADOS_FINALES else None

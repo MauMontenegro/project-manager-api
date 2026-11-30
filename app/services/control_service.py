@@ -245,7 +245,8 @@ async def _aplicar(db: AsyncSession, actor: Actor, proyecto: Proyecto, cambio: S
         if proyecto.es_conjunto:
             fin = proyecto.fecha_comprometida
             hijos = list(await db.scalars(select(Proyecto).where(Proyecto.id_proyecto_padre == proyecto.id_proyecto)))
-            destino = [h for h in hijos if h.fecha_comprometida and h.fecha_comprometida == fin]
+            # El conjunto y los subproyectos que compartían su fecha comprometida.
+            destino = [proyecto, *(h for h in hijos if h.fecha_comprometida and h.fecha_comprometida == fin)]
         else:
             destino = [proyecto]
         for p in destino:

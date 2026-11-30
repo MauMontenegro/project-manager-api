@@ -148,3 +148,76 @@ async def test_sin_comprometida_es_nulo(db):
     p, _ = await proyecto_con_fechas(db, HOY + timedelta(days=20))
     await desfase_service.aplicar(db, [p])
     assert p.desfase_comprometido_dias is None
+
+
+# ---------- Conjunto: fechas propias y líderes por departamento ----------
+from app.core.exceptions import ForbiddenError  # noqa: E402
+from app.models.enums import RolSistema  # noqa: E402
+from tests.db import actor_de, nuevo_usuario  # noqa: E402
+
+
+@con_db
+async def test_conjunto_registra_sus_fechas_iniciales(db):
+    p, _ = await proyecto_con_fechas(db, HOY + timedelta(days=20), HOY + timedelta(days=30), conjunto=True)
+    assert {f.campo for f in await _filas(db, p.id_proyecto)} == {"fecha_tentativa", "fecha_comprometida"}
+
+
+@con_db
+async def test_conjunto_guarda_sus_propias_fechas(db):
+    p, gerente = await proyecto_con_fechas(db, conjunto=True)
+    r = await proyecto_service.actualizar_proyecto(db, gerente, p.id_proyecto, ProyectoUpdate(fecha_tentativa=HOY + timedelta(days=45)))
+    assert r.fecha_tentativa == HOY + timedelta(days=45)
+    assert all(h.fecha_tentativa is None for h in r.subproyectos)
+    assert [(f.campo, f.fecha_nueva) for f in await _filas(db, p.id_proyecto)] == [("fecha_tentativa", HOY + timedelta(days=45))]
+
+
+@con_db
+async def test_conjunto_mover_comprometida_pide_motivo(db):
+    p, gerente = await proyecto_con_fechas(db, HOY + timedelta(days=20), HOY + timedelta(days=30), conjunto=True)
+    with pytest.raises(BusinessRuleError, match="Indica el motivo"):
+        await proyecto_service.actualizar_proyecto(db, gerente, p.id_proyecto, ProyectoUpdate(fecha_comprometida=HOY + timedelta(days=40)))
+
+
+@con_db
+async def test_cambio_aprobado_mueve_la_comprometida_del_conjunto(db):
+    p, gerente = await proyecto_con_fechas(db, HOY + timedelta(days=20), HOY + timedelta(days=30), conjunto=True)
+    cambio = await control_service.crear_cambio(db, gerente, p.id_proyecto, CambioIn(
+        titulo="Más alcance", descripcion="Módulo de incapacidades", tipo="Plazo", impacto_dias=3))
+    await control_service.decidir_cambio(db, gerente, p.id_proyecto, cambio.id_cambio, DecisionCambioIn(aprobar=True))
+    propias = [f for f in await _filas(db, p.id_proyecto) if f.id_solicitud_cambio == cambio.id_cambio and f.campo == "fecha_comprometida"]
+    assert len(propias) == 1 and propias[0].fecha_anterior == HOY + timedelta(days=30)
+    for h in p.subproyectos:  # compartían la comprometida del conjunto: se mueven con él
+        de_sub = [f for f in await _filas(db, h.id_proyecto) if f.id_solicitud_cambio == cambio.id_cambio and f.campo == "fecha_comprometida"]
+        assert len(de_sub) == 1
+
+
+async def _con_coordinador(db):
+    p, gerente = await proyecto_con_fechas(db, conjunto=True)
+    coordinador = await nuevo_usuario(db)
+    await proyecto_service.actualizar_proyecto(db, gerente, p.id_proyecto, ProyectoUpdate(lider_id=coordinador.id_usuario))
+    return p, actor_de(coordinador)
+
+
+@con_db
+async def test_coordinador_reasigna_lider_de_subproyecto(db):
+    p, coordinador = await _con_coordinador(db)
+    nuevo = await nuevo_usuario(db)
+    sub = p.subproyectos[0]
+    r = await proyecto_service.actualizar_proyecto(db, coordinador, sub.id_proyecto, ProyectoUpdate(lider_id=nuevo.id_usuario))
+    assert r.lider_id == nuevo.id_usuario
+
+
+@con_db
+async def test_coordinador_no_edita_otros_campos_del_subproyecto(db):
+    p, coordinador = await _con_coordinador(db)
+    with pytest.raises(ForbiddenError):
+        await proyecto_service.actualizar_proyecto(db, coordinador, p.subproyectos[0].id_proyecto, ProyectoUpdate(nombre_proyecto="Otro"))
+
+
+@con_db
+async def test_otro_usuario_no_reasigna_lider_de_subproyecto(db):
+    p, _ = await _con_coordinador(db)
+    otro = await nuevo_usuario(db, RolSistema.USUARIO)
+    with pytest.raises(ForbiddenError):
+        await proyecto_service.actualizar_proyecto(db, actor_de(otro), p.subproyectos[0].id_proyecto,
+                                                   ProyectoUpdate(lider_id=otro.id_usuario))
