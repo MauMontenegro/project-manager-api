@@ -117,6 +117,8 @@ class Usuario(Base):
         back_populates="usuario", lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
     )
     ausencias: Mapped[list[Ausencia]] = relationship(back_populates="usuario", passive_deletes=True)
-    solicitudes: Mapped[list[SolicitudDemanda]] = relationship(back_populates="usuario_solicitante")
+    solicitudes: Mapped[list[SolicitudDemanda]] = relationship(
+        back_populates="usuario_solicitante", foreign_keys="SolicitudDemanda.id_usuario_solicitante"
+    )
     proyectos_liderados: Mapped[list[Proyecto]] = relationship(back_populates="lider", foreign_keys="Proyecto.lider_id")
     asignaciones: Mapped[list[AsignacionRecurso]] = relationship(back_populates="usuario")

@@ -68,6 +68,9 @@ class EstadoDemanda(StrEnum):
     SOLICITADO = "Solicitado"
     # Un Gerente, el Director o un Administrador la abrió (o se reabrió tras rechazarla). Nadie lo asigna a mano.
     EN_ANALISIS = "En Análisis"
+    # Aprobada con su encargado; el proyecto aún no existe: lo arma el encargado (o un evaluador). «Por armar».
+    APROBADA = "Aprobada"
+    # Ya tiene proyecto.
     EN_EJECUCION = "En Ejecución"
     RECHAZADO = "Rechazado"
     # El solicitante la retiró antes de que la tomaran.
@@ -75,11 +78,13 @@ class EstadoDemanda(StrEnum):
 
 
 class TipoAvisoSolicitud(StrEnum):
-    """Aviso a un evaluador de que hay algo por evaluar, o al solicitante de cómo se resolvió lo suyo."""
+    """Aviso a un evaluador de que hay algo por evaluar, al solicitante de cómo se resolvió lo suyo, o al encargado
+    de que le toca armar el proyecto."""
 
     EVALUAR = "Evaluar"
     APROBADA = "Aprobada"
     RECHAZADA = "Rechazada"
+    ASIGNADA = "Asignada"
 
 
 class EstadoProyecto(StrEnum):

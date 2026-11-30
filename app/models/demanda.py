@@ -62,8 +62,12 @@ class SolicitudDemanda(Base):
     notas_analisis: Mapped[str | None] = mapped_column(Text)
     fecha_solicitud: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     estado_demanda: Mapped[str] = mapped_column(String(50), default=EstadoDemanda.SOLICITADO.value, index=True)
+    # Lo nombra quien la aprueba: recibe el aviso, arma el proyecto y queda como su líder.
+    id_encargado: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("usuario.id_usuario", ondelete="SET NULL", onupdate="CASCADE"), index=True
+    )
 
-    usuario_solicitante: Mapped[Usuario] = relationship(back_populates="solicitudes")
+    usuario_solicitante: Mapped[Usuario] = relationship(back_populates="solicitudes", foreign_keys=[id_usuario_solicitante])
     empresa: Mapped[Empresa] = relationship(back_populates="solicitudes")
     area: Mapped[Area] = relationship(back_populates="solicitudes")
     proyecto: Mapped[Proyecto | None] = relationship(back_populates="solicitud", uselist=False)
