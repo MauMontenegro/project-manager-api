@@ -16,7 +16,8 @@ y, en un conjunto, los líderes de cada departamento).
 - El encargado recibe un aviso en la campana («Te asignaron el proyecto «…»») que lleva a la solicitud.
 - El encargado (aunque sea rol Usuario) arma el proyecto desde la solicitud con el alta que ya existe; él queda fijo
   como líder (coordinador, si es conjunto) y elige a los líderes de cada subproyecto.
-- El Administrador también puede armarlo, como respaldo.
+- Gerentes, Director y Administrador también pueden armarlo (siguen creando proyectos, como hoy); el líder sigue
+  siendo el encargado.
 - Mientras está por armar, los evaluadores pueden cambiar al encargado; el nuevo recibe aviso.
 
 ## No metas
@@ -43,7 +44,8 @@ y, en un conjunto, los líderes de cada departamento).
   (exige departamentos), cierra los avisos `Evaluar`, avisa al solicitante (`Aprobada`) y al encargado (`Asignada`).
   Desde `Aprobada` solo cambia al encargado y avisa al nuevo (el aviso del anterior queda leído).
   El encargado debe ser persona activa e interna.
-- `crear_proyecto`: exige solicitud en `Aprobada` y que quien crea sea su encargado o un Administrador; `lider_id`
+- `crear_proyecto`: exige solicitud en `Aprobada` y que quien crea sea su encargado o un evaluador (Gerente, Director o
+  Administrador); `lider_id`
   debe ser el encargado. Al crear pasa a `En Ejecución` (como hoy) y cierra el aviso `Asignada`.
 - La IA de definición (`/ia/definir-proyecto`) usa el mismo permiso.
 - El encargado ve la solicitud (lista y detalle) aunque no sea evaluador ni solicitante.
@@ -56,7 +58,7 @@ y, en un conjunto, los líderes de cada departamento).
   (guarda el análisis y llama a aprobar). En `Aprobada`: muestra al encargado y permite cambiarlo.
 - Encargado: abre la solicitud en solo lectura con el botón **Armar proyecto**, que abre `ProyectoFormModal` con
   el líder fijo y título «Armar proyecto».
-- `/solicitudes`: estado «Por armar»; acción «Armar proyecto» en la fila para el encargado (y Admin); los
+- `/solicitudes`: estado «Por armar»; acción «Armar proyecto» en la fila para el encargado y los evaluadores; los
   evaluadores ven «Por armar» entre sus pendientes. Portafolio deja de abrir el alta al aprobar.
 - Campana: aviso `Asignada`; el de `Aprobada` deja de decir «ya es un proyecto».
 - Solicitante: fase «Aprobada» explica que su encargado está armando el proyecto.
@@ -65,4 +67,4 @@ y, en un conjunto, los líderes de cada departamento).
 
 - Rechazar desde «Por armar» se permite; reabrir sigue igual.
 - Borrar el proyecto regresa la solicitud a «Por armar», no a análisis.
-- Los Gerentes ya no crean proyectos salvo que sean el encargado.
+- Corrección del usuario (2026-11-30): los Gerentes siguen pudiendo crear (armar) proyectos.
