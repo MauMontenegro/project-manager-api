@@ -18,7 +18,7 @@ bloqueo_service, que también mide desfase y tiempo bloqueado)."""
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
