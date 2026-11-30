@@ -6,9 +6,11 @@
 - Enviada, su título, necesidad, empresa y área quedan fijos para todos. El solicitante solo la retira (`Retirada`, no se borra) mientras está `Solicitado`.
 - El estado no se elige a mano: pasa a `En Análisis` cuando un evaluador la abre (`revisar`) y vuelve ahí si se reabre una
   rechazada. Los evaluadores capturan departamentos, tipo de proyecto (catálogo) y notas; las horas se estiman al
-  planear el proyecto, ya no aquí. Cualquiera de ellos la aprueba creando el proyecto con
-  `id_solicitud` (pasa a `En Ejecución`) solo con sus departamentos asignados, o la rechaza con un motivo en sus notas.
-  El solicitante recibe un aviso en la campana en ambos casos.
+  planear el proyecto, ya no aquí. Cualquiera de ellos la aprueba con sus departamentos asignados nombrando a un
+  encargado (`Aprobada`, «Por armar»: el proyecto aún no existe), o la rechaza con un motivo en sus notas. El
+  solicitante recibe un aviso en la campana en ambos casos y el encargado uno para armar el proyecto.
+- Por armar, los evaluadores aún cambian al encargado o la rechazan. El proyecto lo crea (con `id_solicitud`) su
+  encargado o un evaluador, con el encargado como líder; entonces pasa a `En Ejecución`.
 - Puntaje (0–100) = 35 % valor de negocio + 25 % urgencia + 20 % riesgo de no hacerlo + 20 % alineación estratégica,
   cada criterio de 1 a 5. Nulo si falta alguno. Ya no se captura ni se exige para aprobar: queda por las anteriores.
 - Demanda vs. capacidad por departamento y mes: capacidad planificable de su gente (sin ausencias), horas ya
@@ -29,7 +31,7 @@ from app.models.demanda import AvisoSolicitud, SolicitudDemanda, TipoProyecto
 from app.models.enums import DepartamentoProyecto, EstadoDemanda, RolSistema, TipoAvisoSolicitud, TipoRecurso
 from app.models.organizacion import Area, Empresa, Usuario
 from app.models.proyecto import Proyecto
-from app.schemas.control import CapacidadDepartamento, MesCapacidad, SolicitudIn, SolicitudRead, SolicitudUpdate
+from app.schemas.control import AprobarSolicitudIn, CapacidadDepartamento, MesCapacidad, SolicitudIn, SolicitudRead, SolicitudUpdate
 from app.services import almacenamiento, auditoria_service, calendario, capacidad_service, configuracion_service
 
 PESOS = {"valor_negocio": Decimal("0.35"), "urgencia": Decimal("0.25"), "riesgo_no_hacer": Decimal("0.20"), "alineacion_estrategica": Decimal("0.20")}
@@ -37,6 +39,9 @@ PESOS = {"valor_negocio": Decimal("0.35"), "urgencia": Decimal("0.25"), "riesgo_
 CAMPOS_BASE = ("titulo", "descripcion_necesidad", "id_empresa", "id_area")
 CAMPOS_ANALISIS = {"departamentos", "id_tipo_proyecto", "horas_estimadas", "valor_negocio", "urgencia", "riesgo_no_hacer", "alineacion_estrategica", "notas_analisis", "estado_demanda"}
 EN_CARTERA = (EstadoDemanda.EN_ANALISIS.value,)
+# Esperando la decisión de un evaluador: solo aquí cuentan los días en espera.
+EN_EVALUACION = (EstadoDemanda.SOLICITADO.value, EstadoDemanda.EN_ANALISIS.value)
+APROBADA = EstadoDemanda.APROBADA.value
 BORRADOR = EstadoDemanda.BORRADOR.value
 RESUELTAS = (EstadoDemanda.EN_EJECUCION.value, EstadoDemanda.RECHAZADO.value, EstadoDemanda.RETIRADA.value)
 CERO = Decimal("0.0")
@@ -48,6 +53,11 @@ def puntaje(s: SolicitudDemanda) -> Decimal | None:
     if any(v is None for v in valores.values()):
         return None
     return sum((PESOS[c] * Decimal(v - 1) / 4 * 100 for c, v in valores.items()), Decimal(0)).quantize(Decimal("0.1"))
+
+
+def puede_armar(actor: Actor, s: SolicitudDemanda) -> bool:
+    """Crear el proyecto de una solicitud aprobada: su encargado o cualquier evaluador."""
+    return actor.gestiona_equipo or (actor.id_usuario is not None and actor.id_usuario == s.id_encargado)
 
 
 def admite_adjuntos(actor: Actor, s: SolicitudDemanda) -> bool:
@@ -94,11 +104,12 @@ async def _leer(db: AsyncSession, filas: list[SolicitudDemanda]) -> list[Solicit
     for s in filas:
         p = proyectos.get(s.id_solicitud)
         abierta = s.estado_demanda not in RESUELTAS
+        en_espera = s.estado_demanda in EN_EVALUACION
         salida.append(SolicitudRead(
             **{c: getattr(s, c) for c in SolicitudRead.model_fields if c not in _CALCULADOS},
             puntaje=puntaje(s), faltantes_analisis=faltantes_analisis(s) if abierta else [],
             departamento_solicitante=deptos.get(s.id_usuario_solicitante),
-            dias_espera=calendario.dias_habiles_entre(config, calendario.fecha_local(s.fecha_solicitud), hoy) if abierta else None,
+            dias_espera=calendario.dias_habiles_entre(config, calendario.fecha_local(s.fecha_solicitud), hoy) if en_espera else None,
             id_proyecto=p.id_proyecto if p else None, estado_proyecto=p.estado_proyecto if p else None,
             avance_proyecto=p.porcentaje_avance if p else None,
         ))
@@ -112,7 +123,8 @@ async def leer(db: AsyncSession, s: SolicitudDemanda) -> SolicitudRead:
 async def listar(db: AsyncSession, actor: Actor) -> list[SolicitudRead]:
     stmt = select(SolicitudDemanda)
     if not actor.gestiona_equipo:
-        stmt = stmt.where(SolicitudDemanda.id_usuario_solicitante == actor.id_usuario)
+        # Las suyas y las que le toca armar.
+        stmt = stmt.where(or_(SolicitudDemanda.id_usuario_solicitante == actor.id_usuario, SolicitudDemanda.id_encargado == actor.id_usuario))
     else:
         stmt = stmt.where(or_(SolicitudDemanda.estado_demanda != BORRADOR, SolicitudDemanda.id_usuario_solicitante == actor.id_usuario))
     leidas = await _leer(db, list(await db.scalars(stmt)))
@@ -148,17 +160,32 @@ async def cerrar_avisos(db: AsyncSession, id_solicitud: int) -> None:
     )
 
 
-async def avisar_solicitante(db: AsyncSession, s: SolicitudDemanda, tipo: TipoAvisoSolicitud) -> None:
-    """Le dice a quien la registró cómo se resolvió. Si ya tenía ese aviso (se reabrió y se resolvió igual), vuelve a
-    quedar sin leer con la fecha de ahora. No hace commit."""
+async def _avisar(db: AsyncSession, id_solicitud: int, id_usuario: int, tipo: TipoAvisoSolicitud) -> None:
+    """Si ya tenía ese aviso (se reabrió y se resolvió igual, o se le reasignó), vuelve a quedar sin leer con la fecha
+    de ahora. No hace commit."""
     aviso = await db.scalar(select(AvisoSolicitud).where(
-        AvisoSolicitud.id_solicitud == s.id_solicitud, AvisoSolicitud.id_usuario == s.id_usuario_solicitante,
-        AvisoSolicitud.tipo == tipo.value,
+        AvisoSolicitud.id_solicitud == id_solicitud, AvisoSolicitud.id_usuario == id_usuario, AvisoSolicitud.tipo == tipo.value,
     ))
     if aviso is None:
-        db.add(AvisoSolicitud(id_solicitud=s.id_solicitud, id_usuario=s.id_usuario_solicitante, tipo=tipo.value))
+        db.add(AvisoSolicitud(id_solicitud=id_solicitud, id_usuario=id_usuario, tipo=tipo.value))
     else:
         aviso.leida, aviso.fecha_leida, aviso.fecha = False, None, datetime.now(UTC)
+
+
+async def avisar_solicitante(db: AsyncSession, s: SolicitudDemanda, tipo: TipoAvisoSolicitud) -> None:
+    """Le dice a quien la registró cómo se resolvió. No hace commit."""
+    await _avisar(db, s.id_solicitud, s.id_usuario_solicitante, tipo)
+
+
+async def cerrar_aviso_encargado(db: AsyncSession, id_solicitud: int) -> None:
+    """Ya no hay nada que armar (se armó, se rechazó o cambió de encargado): sus avisos `Asignada` quedan leídos. No
+    hace commit."""
+    await db.execute(
+        update(AvisoSolicitud)
+        .where(AvisoSolicitud.id_solicitud == id_solicitud, AvisoSolicitud.tipo == TipoAvisoSolicitud.ASIGNADA.value,
+               AvisoSolicitud.leida.is_(False))
+        .values(leida=True, fecha_leida=datetime.now(UTC))
+    )
 
 
 async def crear(db: AsyncSession, actor: Actor, data: SolicitudIn) -> SolicitudRead:
@@ -187,6 +214,7 @@ async def obtener(db: AsyncSession, actor: Actor, id_solicitud: int) -> Solicitu
     s = await db.get(SolicitudDemanda, id_solicitud)
     if s is None or not (
         s.id_usuario_solicitante == actor.id_usuario or (actor.gestiona_equipo and s.estado_demanda != BORRADOR)
+        or (actor.id_usuario is not None and s.id_encargado == actor.id_usuario)
     ):
         raise NotFoundError(f"Solicitud con id {id_solicitud} no existe")
     return s
@@ -223,6 +251,7 @@ async def actualizar(db: AsyncSession, actor: Actor, id_solicitud: int, data: So
         if not (cambios.get("notas_analisis", s.notas_analisis) or "").strip():
             raise BusinessRuleError("Indica el motivo del rechazo en las notas del análisis")
         await cerrar_avisos(db, s.id_solicitud)
+        await cerrar_aviso_encargado(db, s.id_solicitud)
         await avisar_solicitante(db, s, TipoAvisoSolicitud.RECHAZADA)
     if "departamentos" in cambios and cambios["departamentos"] is None:
         cambios["departamentos"] = []
@@ -261,6 +290,39 @@ async def revisar(db: AsyncSession, actor: Actor, id_solicitud: int) -> Solicitu
         s.estado_demanda = EstadoDemanda.EN_ANALISIS.value
         auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="edicion", resumen=f"Empezó a analizar la solicitud «{s.titulo}»")
         await db.commit()
+    return await leer(db, s)
+
+
+async def aprobar(db: AsyncSession, actor: Actor, id_solicitud: int, data: AprobarSolicitudIn) -> SolicitudRead:
+    """Un evaluador la aprueba nombrando a su encargado: pasa a `Aprobada` sin crear el proyecto, avisa al solicitante
+    y al encargado. Ya aprobada, solo cambia al encargado (el anterior deja de tener el aviso pendiente)."""
+    s = await obtener(db, actor, id_solicitud)
+    exigir(actor.gestiona_equipo, "Solo Gerentes, Director y Administrador aprueban solicitudes")
+    if s.estado_demanda not in (*EN_EVALUACION, APROBADA):
+        raise BusinessRuleError(f"La solicitud está «{s.estado_demanda}»: no se puede aprobar")
+    if faltan := faltantes_analisis(s):
+        raise BusinessRuleError(f"Completa el análisis de la solicitud antes de aprobarla: falta {', '.join(faltan)}")
+    encargado = await db.get(Usuario, data.id_encargado)
+    if encargado is None:
+        raise NotFoundError(f"Persona con id {data.id_encargado} no existe")
+    if not encargado.activo or encargado.tipo_recurso == TipoRecurso.ACTIVO.value:
+        raise BusinessRuleError(f"'{encargado.nombre}' no puede ser encargado: debe ser una persona activa")
+
+    if s.estado_demanda == APROBADA:
+        if s.id_encargado != encargado.id_usuario:
+            await cerrar_aviso_encargado(db, s.id_solicitud)
+            resumen = f"Cambió el encargado de «{s.titulo}» a {encargado.nombre}"
+        else:
+            resumen = None
+    else:
+        await cerrar_avisos(db, s.id_solicitud)
+        await avisar_solicitante(db, s, TipoAvisoSolicitud.APROBADA)
+        resumen = f"Aprobó la solicitud «{s.titulo}»; encargado: {encargado.nombre}"
+    s.estado_demanda, s.id_encargado = APROBADA, encargado.id_usuario
+    await _avisar(db, s.id_solicitud, encargado.id_usuario, TipoAvisoSolicitud.ASIGNADA)
+    if resumen:
+        auditoria_service.registrar(db, actor, entidad="solicitud", id_entidad=s.id_solicitud, accion="edicion", resumen=resumen)
+    await db.commit()
     return await leer(db, s)
 
 

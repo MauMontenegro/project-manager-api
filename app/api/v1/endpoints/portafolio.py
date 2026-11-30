@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import CurrentActor
 from app.schemas.control import (
-    CapacidadDepartamento, RegistroHorasRead, ResumenHoras, SemanaHoras, SemanaHorasIn, SolicitudIn, SolicitudRead, SolicitudUpdate,
+    AprobarSolicitudIn, CapacidadDepartamento, RegistroHorasRead, ResumenHoras, SemanaHoras, SemanaHorasIn, SolicitudIn, SolicitudRead, SolicitudUpdate,
     TipoProyectoIn, TipoProyectoRead,
 )
 from app.services import demanda_service, horas_service, tipo_proyecto_service
@@ -98,6 +98,13 @@ async def enviar_solicitud(id_solicitud: int, db: DbSession, actor: CurrentActor
 async def revisar_solicitud(id_solicitud: int, db: DbSession, actor: CurrentActor):
     """Gerentes, Director y Administrador al abrirla: si está `Solicitado`, pasa a `En Análisis`."""
     return await demanda_service.revisar(db, actor, id_solicitud)
+
+
+@router.post("/demanda/{id_solicitud}/aprobar", response_model=SolicitudRead)
+async def aprobar_solicitud(id_solicitud: int, data: AprobarSolicitudIn, db: DbSession, actor: CurrentActor):
+    """Gerentes, Director y Administrador: la aprueba con su encargado (pasa a `Aprobada`, sin crear el proyecto) y
+    le avisa. Ya aprobada, cambia al encargado."""
+    return await demanda_service.aprobar(db, actor, id_solicitud, data)
 
 
 @router.delete("/demanda/{id_solicitud}", status_code=status.HTTP_204_NO_CONTENT)
