@@ -90,12 +90,12 @@ class TipoAvisoSolicitud(StrEnum):
 class EstadoProyecto(StrEnum):
     """Estatus ("salud") del proyecto en su etapa actual. Las etapas usan los mismos valores."""
 
-    SIN_INICIAR = "Sin Iniciar"
-    ACTIVO = "Activo"
+    SIN_ATENDER = "Sin atender"
+    EN_CURSO = "En curso"
     EN_REVISION = "En Revisión"
     PAUSADO = "Pausado"
     CANCELADO = "Cancelado"
-    COMPLETADO = "Completado"
+    FINALIZADO = "Finalizado"
 
 
 EstadoEtapa = EstadoProyecto

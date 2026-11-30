@@ -521,7 +521,7 @@ async def actualizar_tarea(db: AsyncSession, actor: Actor, id_tarea: int, data: 
         exigir(actor.id_usuario == tarea.id_usuario, "Solo la persona asignada o quien gestiona el proyecto puede mover esta tarea")
         exigir(set(cambios) <= {"estado", "horas_reales"}, "Solo puedes cambiar el estado y las horas reales de tus tareas")
         # Sacar una tarea de Pendiente arranca el proyecto: eso solo lo decide quien lo gestiona.
-        if proyecto.estado_proyecto == EstadoProyecto.SIN_INICIAR.value and cambios.get("estado") not in (None, EstadoTarea.PENDIENTE):
+        if proyecto.estado_proyecto == EstadoProyecto.SIN_ATENDER.value and cambios.get("estado") not in (None, EstadoTarea.PENDIENTE):
             raise BusinessRuleError("El proyecto aún no se inicia: su líder o Gerencia deben iniciarlo antes de mover tareas")
 
     for campo in ("titulo", "id_usuario", "horas_asignadas", "fecha_inicio", "fecha_fin", "estado"):

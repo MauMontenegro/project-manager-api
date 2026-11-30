@@ -255,7 +255,7 @@ async def _finalizaciones(db: AsyncSession, unidades: list[_Unidad]) -> dict[int
 
 
 def _avance_en(u: _Unidad, dia: date, inicios: dict[int, date], fines: dict[int, date]) -> Decimal:
-    if u.fechas is None and u.proyecto.estado_proyecto == EstadoProyecto.COMPLETADO.value and u.proyecto.fecha_real_cierre and dia >= u.proyecto.fecha_real_cierre:
+    if u.fechas is None and u.proyecto.estado_proyecto == EstadoProyecto.FINALIZADO.value and u.proyecto.fecha_real_cierre and dia >= u.proyecto.fecha_real_cierre:
         return Decimal(100)
     estados = {}
     for t in u.tareas:
@@ -335,7 +335,7 @@ async def _visible(db: AsyncSession, actor: Actor, id_proyecto: int) -> Proyecto
 async def _gestionable(db: AsyncSession, actor: Actor, id_proyecto: int) -> Proyecto:
     proyecto = await _visible(db, actor, id_proyecto)
     exigir(actor.ve_costos and actor.gestiona_proyecto(proyecto), MSG_GESTION)
-    if EstadoProyecto(proyecto.estado_proyecto) in (EstadoProyecto.COMPLETADO, EstadoProyecto.CANCELADO):
+    if EstadoProyecto(proyecto.estado_proyecto) in (EstadoProyecto.FINALIZADO, EstadoProyecto.CANCELADO):
         raise BusinessRuleError(f"El proyecto está '{proyecto.estado_proyecto}': sus finanzas ya no admiten cambios")
     return proyecto
 

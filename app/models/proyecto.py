@@ -82,7 +82,7 @@ class Proyecto(Base):
     fuera_de_alcance: Mapped[str] = mapped_column(Text)
     # Nombre de una de sus etapas (las define la plantilla del departamento, o la «General» en un conjunto).
     etapa_actual: Mapped[str | None] = mapped_column(String(100), index=True)
-    estado_proyecto: Mapped[str] = mapped_column(String(50), default=EstadoProyecto.SIN_INICIAR.value, index=True)
+    estado_proyecto: Mapped[str] = mapped_column(String(50), default=EstadoProyecto.SIN_ATENDER.value, index=True)
     porcentaje_avance: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), server_default="0.00")
     # Día en que se creó; con el fin es la base del presupuesto automático de horas.
     fecha_registro: Mapped[date] = mapped_column(Date, default=date.today, server_default=func.current_date())

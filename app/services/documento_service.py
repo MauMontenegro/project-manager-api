@@ -8,7 +8,7 @@
 - Subir: quien gestiona el proyecto y, en una tarea (o un entregable de una tarea), la persona asignada. Una nueva
   versión, además, quien subió el documento. Eliminar: quien lo subió o quien gestiona el proyecto; se eliminan todas
   sus versiones y queda el rastro en la tabla y en la bitácora.
-- En un proyecto cerrado (Completado o Cancelado) los documentos son de solo lectura. Las tareas de operación
+- En un proyecto cerrado (Finalizado o Cancelado) los documentos son de solo lectura. Las tareas de operación
   (sin proyecto) no llevan documentos.
 - Adjuntos de una solicitud (`id_solicitud`): los ve quien ve la solicitud; los suben o quitan el solicitante mientras es
   borrador y los evaluadores mientras no se resuelve. Al aprobarla pasan al proyecto (desde ahí siguen sus reglas) y

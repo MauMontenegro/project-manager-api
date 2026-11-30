@@ -27,7 +27,7 @@ from app.models.proveedor import ContratoProveedor, PagoProveedor, Proveedor
 from app.schemas.calendario_proyectos import CapaCalendario, EventoCalendario
 from app.services import calendario
 
-ETAPA_CERRADA = (EstadoProyecto.COMPLETADO.value, EstadoProyecto.CANCELADO.value)
+ETAPA_CERRADA = (EstadoProyecto.FINALIZADO.value, EstadoProyecto.CANCELADO.value)
 HITO_CUMPLIDO = (EstadoHito.ENTREGADO.value, EstadoHito.APROBADO.value)
 
 

@@ -7,7 +7,7 @@ Plazo (el peor de estos criterios):
   inicial** (fin de la última tarea en la línea base v1, ver desfase_service; sin tareas, la fecha comprometida):
   > 10 días hábiles después → Rojo; después → Amarillo. Son los mismos días que la columna «Desfase», así que los
   atrasos aceptados con cambios aprobados también cuentan.
-Un proyecto `Completado` se mide igual con su fecha real de cierre. Uno `Cancelado` conserva sus semáforos.
+Un proyecto `Finalizado` se mide igual con su fecha real de cierre. Uno `Cancelado` conserva sus semáforos.
 
 Costo (valor ganado, ver finanzas_service): CPI < 0.85 o costo estimado al terminar (EAC) > 110 % del presupuesto →
 Rojo; CPI < 0.95 o EAC > presupuesto → Amarillo; si no, Verde. Sin costo real todavía, no se evalúa (nulo).
@@ -71,12 +71,12 @@ def calcular(
     estado = EstadoProyecto(proyecto.estado_proyecto)
     real = proyecto.porcentaje_avance.quantize(Decimal(1), ROUND_HALF_UP)
 
-    if estado == EstadoProyecto.COMPLETADO:
+    if estado == EstadoProyecto.FINALIZADO:
         cierre = proyecto.fecha_real_cierre or hoy
         dias = calendario.dias_habiles_entre(config, referencia, cierre) if referencia else 0
         if dias > 0:
             return _por_dias(dias), f"Cerró {dias} días hábiles después {nombre_referencia}"
-        return Semaforo.VERDE, "Completado a tiempo" if referencia else "Completado"
+        return Semaforo.VERDE, "Finalizado a tiempo" if referencia else "Finalizado"
 
     candidatos: list[tuple[Semaforo, str]] = []
     esperado = avance_esperado(etapas, hoy, config)
@@ -160,7 +160,7 @@ async def refrescar_vencidos(db: AsyncSession) -> None:
     pendientes = list(await db.scalars(
         select(Proyecto)
         .where(
-            Proyecto.estado_proyecto.not_in([EstadoProyecto.COMPLETADO.value, EstadoProyecto.CANCELADO.value]),
+            Proyecto.estado_proyecto.not_in([EstadoProyecto.FINALIZADO.value, EstadoProyecto.CANCELADO.value]),
             Proyecto.es_conjunto.is_(False),
             or_(Proyecto.semaforo_fecha.is_(None), Proyecto.semaforo_fecha < hoy),
         )

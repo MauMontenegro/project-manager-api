@@ -155,7 +155,7 @@ class ProyectoCambioEstado(BaseModel):
     etapa_actual: str | None = Field(default=None, description="Nombre de una de las etapas del proyecto")
     estado_proyecto: EstadoProyecto | None = None
     fecha_real_cierre: date | None = Field(
-        default=None, description="Solo aplica al pasar a 'Completado'; por defecto la fecha actual."
+        default=None, description="Solo aplica al pasar a 'Finalizado'; por defecto la fecha actual."
     )
 
     @model_validator(mode="after")

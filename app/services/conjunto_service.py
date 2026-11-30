@@ -8,8 +8,8 @@ plantilla «General») que su líder avanza a mano; al completarse todo, queda e
 - Fechas: el inicio más temprano y los fines más tardíos. Presupuesto: la suma (nulo si alguno no tiene).
 - Semáforo de plazo: el peor de los subproyectos no cancelados, con su motivo. Fecha proyectada: la más tardía.
 - Semáforo de costo: el valor ganado de toda la familia (incluye los contratos y gastos del conjunto).
-- Estatus: `Completado` si todos cerraron y alguno se completó; `Cancelado` si todos se cancelaron;
-  `Sin Iniciar` si ninguno ha iniciado; si no, `Activo`. (Los bloqueos se registran como bloqueos, no como estatus.)
+- Estatus: `Finalizado` si todos cerraron y alguno se completó; `Cancelado` si todos se cancelaron;
+  `Sin atender` si ninguno ha iniciado; si no, `En curso`. (Los bloqueos se registran como bloqueos, no como estatus.)
 """
 from datetime import date
 from decimal import Decimal
@@ -30,10 +30,10 @@ GRAVEDAD = {Semaforo.VERDE.value: 0, Semaforo.AMARILLO.value: 1, Semaforo.ROJO.v
 
 def _estado(estados: set[EstadoProyecto]) -> EstadoProyecto:
     if estados <= ESTADOS_FINALES:
-        return EstadoProyecto.COMPLETADO if EstadoProyecto.COMPLETADO in estados else EstadoProyecto.CANCELADO
-    if estados <= {EstadoProyecto.SIN_INICIAR, EstadoProyecto.CANCELADO}:
-        return EstadoProyecto.SIN_INICIAR
-    return EstadoProyecto.ACTIVO
+        return EstadoProyecto.FINALIZADO if EstadoProyecto.FINALIZADO in estados else EstadoProyecto.CANCELADO
+    if estados <= {EstadoProyecto.SIN_ATENDER, EstadoProyecto.CANCELADO}:
+        return EstadoProyecto.SIN_ATENDER
+    return EstadoProyecto.EN_CURSO
 
 
 def peso_generales(hijos: Sequence[Proyecto], generales: Sequence[ponderacion.TareaPeso]) -> tuple[bool, Decimal]:
@@ -67,7 +67,7 @@ def aplicar(padre: Proyecto, hijos: list[Proyecto], generales: Sequence[ponderac
     estado = _estado({EstadoProyecto(h.estado_proyecto) for h in hijos})
 
     padre.estado_proyecto = estado.value
-    padre.porcentaje_avance = Decimal("100.00") if estado == EstadoProyecto.COMPLETADO else _avance(vigentes, generales)
+    padre.porcentaje_avance = Decimal("100.00") if estado == EstadoProyecto.FINALIZADO else _avance(vigentes, generales)
     padre.fecha_inicio = min((h.fecha_inicio for h in hijos if h.fecha_inicio), default=None)
     # Sus fechas tentativa y comprometida son propias (se editan en el conjunto, con su historial): no se consolidan.
     padre.fecha_real_cierre = (
@@ -106,7 +106,7 @@ async def _sincronizar_etapas(db: AsyncSession, padre: Proyecto) -> None:
     ))
     if not etapas:
         return
-    if padre.estado_proyecto == EstadoProyecto.COMPLETADO.value:
+    if padre.estado_proyecto == EstadoProyecto.FINALIZADO.value:
         padre.etapa_actual = etapas[-1].nombre_etapa
     actual = next((e for e in etapas if e.nombre_etapa == padre.etapa_actual), etapas[0])
     padre.etapa_actual = actual.nombre_etapa

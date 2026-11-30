@@ -39,10 +39,10 @@ FASES_CONJUNTO: tuple[tuple[str, str], ...] = (
 )
 
 # Estatus definitivos: el proyecto ya no admite cambios de ciclo ni nuevas asignaciones.
-ESTADOS_FINALES = frozenset({E.COMPLETADO, E.CANCELADO})
+ESTADOS_FINALES = frozenset({E.FINALIZADO, E.CANCELADO})
 
-# Se permiten en cualquier etapa de un proyecto de departamento (no se configuran por etapa). `Activo` siempre se
-# permite (al avanzar de etapa el proyecto entra `Activo`), `Sin Iniciar` solo en la primera y `Completado` solo en
+# Se permiten en cualquier etapa de un proyecto de departamento (no se configuran por etapa). `En curso` siempre se
+# permite (al avanzar de etapa el proyecto entra `En curso`), `Sin atender` solo en la primera y `Finalizado` solo en
 # la última. Las etapas de un conjunto solo llevan los fijos: su estatus se consolida de los subproyectos.
 ESTADOS_OPCIONALES = (E.EN_REVISION, E.PAUSADO, E.CANCELADO)
 MAX_ETAPAS = 12
@@ -50,9 +50,9 @@ MAX_ETAPAS = 12
 
 def estados_etapa(orden: int, total: int, *, conjunto: bool = False) -> list[str]:
     """Estatus permitidos de la etapa `orden` (1..total), en el orden del enum."""
-    elegidos = {E.ACTIVO} if conjunto else {E.ACTIVO, *ESTADOS_OPCIONALES}
+    elegidos = {E.EN_CURSO} if conjunto else {E.EN_CURSO, *ESTADOS_OPCIONALES}
     if orden == 1:
-        elegidos.add(E.SIN_INICIAR)
+        elegidos.add(E.SIN_ATENDER)
     if orden == total:
-        elegidos.add(E.COMPLETADO)
+        elegidos.add(E.FINALIZADO)
     return [e.value for e in E if e in elegidos]

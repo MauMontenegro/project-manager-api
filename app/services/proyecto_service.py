@@ -145,7 +145,7 @@ async def _nuevo_proyecto(
         **campos,
         fecha_registro=date.today(),
         departamento=departamento.value,
-        estado_proyecto=EstadoProyecto.SIN_INICIAR.value,
+        estado_proyecto=EstadoProyecto.SIN_ATENDER.value,
         porcentaje_avance=Decimal("0.00"),
         horas_presupuestadas_manual=campos.get("horas_presupuestadas") is not None,
     )
@@ -163,7 +163,7 @@ async def _copiar_plantilla(db: AsyncSession, proyecto: Proyecto, ambito: Ambito
         EtapaProyecto(
             nombre_etapa=e.nombre, orden_secuencia=e.orden, descripcion=e.descripcion,
             estados_permitidos=list(e.estados_permitidos), horas_estimadas=Decimal("0.00"),
-            estado_etapa=EstadoProyecto.SIN_INICIAR.value,
+            estado_etapa=EstadoProyecto.SIN_ATENDER.value,
         )
         for e in elegida.etapas
     ]
@@ -227,7 +227,7 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
     if data.es_conjunto:
         campos.pop("horas_presupuestadas")  # se consolida de los subproyectos
         proyecto = Proyecto(
-            **campos, es_conjunto=True, estado_proyecto=EstadoProyecto.SIN_INICIAR.value,
+            **campos, es_conjunto=True, estado_proyecto=EstadoProyecto.SIN_ATENDER.value,
             porcentaje_avance=Decimal("0.00"), horas_presupuestadas_manual=False,
         )
         await _copiar_plantilla(db, proyecto, AmbitoPlantilla.GENERAL, data.id_plantilla)
@@ -439,8 +439,8 @@ async def agregar_subproyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
     hijo.id_proyecto_padre = padre.id_proyecto
     db.add(hijo)
     await semaforo_service.recalcular(db, hijo)
-    if padre.estado_proyecto != EstadoProyecto.SIN_INICIAR.value:  # se suma a un conjunto ya iniciado
-        hijo.estado_proyecto = EstadoProyecto.ACTIVO.value
+    if padre.estado_proyecto != EstadoProyecto.SIN_ATENDER.value:  # se suma a un conjunto ya iniciado
+        hijo.estado_proyecto = EstadoProyecto.EN_CURSO.value
         await avance_service.recalcular(db, hijo, por_tareas=False)
     await db.flush()
     historial_fechas_service.registrar_iniciales(db, actor, hijo)
@@ -483,10 +483,10 @@ async def _etapas(db: AsyncSession, id_proyecto: int) -> list[EtapaProyecto]:
 
 async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data: ProyectoCambioEstado) -> Proyecto:
     """Cambio manual de ciclo (el avance lo calculan las tareas, ver avance_service):
-    - Un proyecto `Completado` o `Cancelado` ya no admite cambios.
+    - Un proyecto `Finalizado` o `Cancelado` ya no admite cambios.
     - Se avanza de una etapa a la siguiente; se puede regresar a cualquier etapa anterior (retrabajo).
-    - El estatus debe estar entre los permitidos por la etapa destino (al cambiar de etapa, por defecto `Activo`).
-    - `Completado` fija `fecha_real_cierre` y el avance en 100 %.
+    - El estatus debe estar entre los permitidos por la etapa destino (al cambiar de etapa, por defecto `En curso`).
+    - `Finalizado` fija `fecha_real_cierre` y el avance en 100 %.
     - Un conjunto solo mueve su etapa con las mismas reglas: su estatus se consolida de los subproyectos."""
     proyecto = await obtener_proyecto(db, id_proyecto)
     exigir(actor.edita_proyecto(proyecto), MSG_GESTION)
@@ -517,7 +517,7 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
         await db.commit()
         return await obtener_proyecto(db, id_proyecto)
 
-    estado = data.estado_proyecto or (estado_actual if i_destino == i_origen else EstadoProyecto.ACTIVO)
+    estado = data.estado_proyecto or (estado_actual if i_destino == i_origen else EstadoProyecto.EN_CURSO)
     if estado.value not in destino.estados_permitidos:
         permitidos = ", ".join(destino.estados_permitidos)
         raise BusinessRuleError(
@@ -537,7 +537,7 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
         )
     proyecto.etapa_actual = destino.nombre_etapa
     proyecto.estado_proyecto = estado.value
-    if estado == EstadoProyecto.COMPLETADO:
+    if estado == EstadoProyecto.FINALIZADO:
         proyecto.fecha_real_cierre = data.fecha_real_cierre or date.today()
         if proyecto.fecha_inicio and proyecto.fecha_real_cierre < proyecto.fecha_inicio:
             raise BusinessRuleError("La fecha real de cierre no puede ser anterior al inicio del proyecto")
@@ -548,22 +548,22 @@ async def cambiar_estado(db: AsyncSession, actor: Actor, id_proyecto: int, data:
 
 
 async def iniciar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int) -> Proyecto:
-    """Fija el inicio real en hoy y deja el proyecto `Activo`. En un conjunto, inicia sus subproyectos sin iniciar:
+    """Fija el inicio real en hoy y deja el proyecto `En curso`. En un conjunto, inicia sus subproyectos sin iniciar:
     su estatus y su inicio se consolidan de ellos. Un subproyecto no se inicia por su cuenta."""
     proyecto = await obtener_proyecto(db, id_proyecto)
     exigir(actor.edita_proyecto(proyecto), MSG_GESTION)
     if proyecto.id_proyecto_padre is not None:
         raise BusinessRuleError("Un subproyecto inicia con su proyecto general: inícialo desde ahí")
-    if proyecto.estado_proyecto != EstadoProyecto.SIN_INICIAR.value:
-        raise BusinessRuleError(f"El proyecto ya no está 'Sin Iniciar' (está '{proyecto.estado_proyecto}')")
+    if proyecto.estado_proyecto != EstadoProyecto.SIN_ATENDER.value:
+        raise BusinessRuleError(f"El proyecto ya no está 'Sin atender' (está '{proyecto.estado_proyecto}')")
     por_iniciar = (
-        [h for h in proyecto.subproyectos if h.estado_proyecto == EstadoProyecto.SIN_INICIAR.value]
+        [h for h in proyecto.subproyectos if h.estado_proyecto == EstadoProyecto.SIN_ATENDER.value]
         if proyecto.es_conjunto else [proyecto]
     )
     if not por_iniciar:
         raise BusinessRuleError("El proyecto conjunto no tiene subproyectos por iniciar")
     for p in por_iniciar:
-        p.estado_proyecto = EstadoProyecto.ACTIVO.value
+        p.estado_proyecto = EstadoProyecto.EN_CURSO.value
         auditoria_service.registrar(db, actor, entidad="proyecto", id_entidad=p.id_proyecto, accion="edicion", resumen="Inició el proyecto")
         await avance_service.recalcular(db, p, por_tareas=False)
     await db.commit()

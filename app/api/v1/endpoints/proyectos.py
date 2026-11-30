@@ -30,7 +30,7 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 @router.post("", response_model=ProyectoDetalle, status_code=status.HTTP_201_CREATED)
 async def crear_proyecto(data: ProyectoCreate, db: DbSession, actor: CurrentActor):
     """Aprueba una solicitud (`id_solicitud`, obligatorio; cualquier Gerente o el Administrador), que pasa a 'En Ejecución',
-    y crea su proyecto 'Sin Iniciar' (0 %) en la primera etapa de su departamento, con las etapas de su plantilla.
+    y crea su proyecto 'Sin atender' (0 %) en la primera etapa de su departamento, con las etapas de su plantilla.
     Un conjunto crea además un subproyecto por departamento participante."""
     return await proyecto_service.crear_proyecto(db, actor, data)
 
@@ -110,7 +110,7 @@ async def cambiar_estado(id_proyecto: int, data: ProyectoCambioEstado, db: DbSes
 
 @router.post("/{id_proyecto}/iniciar", response_model=ProyectoDetalle)
 async def iniciar_proyecto(id_proyecto: int, db: DbSession, actor: CurrentActor):
-    """Inicia un proyecto `Sin Iniciar`: fija su fecha de inicio en hoy y lo deja `Activo`."""
+    """Inicia un proyecto `Sin atender`: fija su fecha de inicio en hoy y lo deja `En curso`."""
     return await proyecto_service.iniciar_proyecto(db, actor, id_proyecto)
 
 

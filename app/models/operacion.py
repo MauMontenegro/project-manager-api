@@ -46,7 +46,7 @@ class EtapaProyecto(Base):
     )
     fecha_inicio_est: Mapped[date | None] = mapped_column(Date)
     fecha_fin_est: Mapped[date | None] = mapped_column(Date)
-    estado_etapa: Mapped[str] = mapped_column(String(50), default=EstadoEtapa.SIN_INICIAR.value)
+    estado_etapa: Mapped[str] = mapped_column(String(50), default=EstadoEtapa.SIN_ATENDER.value)
 
     proyecto: Mapped[Proyecto] = relationship(back_populates="etapas")
     hitos: Mapped[list[HitoEntregable]] = relationship(back_populates="etapa", **CASCADE_CHILD)

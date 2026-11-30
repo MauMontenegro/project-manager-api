@@ -28,7 +28,7 @@ from app.services import calendario, configuracion_service, recurrente_service, 
 CERO = Decimal("0.00")
 MAX_DIA = Decimal(24)
 MSG_GESTION = "Solo la persona, el Gerente de su departamento o el Administrador registran sus horas"
-CERRADOS = (EstadoProyecto.COMPLETADO.value, EstadoProyecto.CANCELADO.value)
+CERRADOS = (EstadoProyecto.FINALIZADO.value, EstadoProyecto.CANCELADO.value)
 
 
 def lunes_de(dia: date) -> date:

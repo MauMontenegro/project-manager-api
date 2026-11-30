@@ -20,10 +20,10 @@ from app.services.usuario_service import obtener_usuario
 
 # Proyectos que no consumen capacidad: completados, cancelados o en pausa.
 ESTADOS_PROYECTO_SIN_CARGA = {
-    EstadoProyecto.COMPLETADO.value, EstadoProyecto.CANCELADO.value, EstadoProyecto.PAUSADO.value,
+    EstadoProyecto.FINALIZADO.value, EstadoProyecto.CANCELADO.value, EstadoProyecto.PAUSADO.value,
 }
 # Etapas que ya no consumen capacidad.
-ESTADOS_ETAPA_SIN_CARGA = {EstadoEtapa.COMPLETADO.value, EstadoEtapa.CANCELADO.value}
+ESTADOS_ETAPA_SIN_CARGA = {EstadoEtapa.FINALIZADO.value, EstadoEtapa.CANCELADO.value}
 
 MSG_CATALOGO = "Solo el Administrador y los Gerentes pueden modificar los catálogos"
 

@@ -36,7 +36,7 @@ from app.services import bloqueo_service, calendario, capacidad_service, configu
 
 SIN_DEPARTAMENTO = "Sin departamento"
 OTROS = "Otros"
-CERRADOS = {EstadoProyecto.COMPLETADO.value, EstadoProyecto.CANCELADO.value}
+CERRADOS = {EstadoProyecto.FINALIZADO.value, EstadoProyecto.CANCELADO.value}
 # Carga por defecto (sin periodo): esta semana y las siguientes. Con periodo, como mucho este número de semanas.
 SEMANAS_CARGA = 8
 MAX_SEMANAS_CARGA = 26
