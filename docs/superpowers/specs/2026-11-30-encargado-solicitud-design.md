@@ -43,7 +43,7 @@ y, en un conjunto, los líderes de cada departamento).
 - `POST /demanda/{id}/aprobar` con `{id_encargado}`: solo evaluadores; desde `Solicitado`/`En Análisis` aprueba
   (exige departamentos), cierra los avisos `Evaluar`, avisa al solicitante (`Aprobada`) y al encargado (`Asignada`).
   Desde `Aprobada` solo cambia al encargado y avisa al nuevo (el aviso del anterior queda leído).
-  El encargado debe ser persona activa e interna.
+  El encargado debe ser una persona activa (no un recurso de tipo `Activo`), igual que los líderes.
 - `crear_proyecto`: exige solicitud en `Aprobada` y que quien crea sea su encargado o un evaluador (Gerente, Director o
   Administrador); `lider_id`
   debe ser el encargado. Al crear pasa a `En Ejecución` (como hoy) y cierra el aviso `Asignada`.
