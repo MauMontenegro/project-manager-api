@@ -183,9 +183,9 @@ async def redactar_solicitud(db: AsyncSession, data: RedactarSolicitudIn) -> Red
 
 
 async def definir_proyecto(db: AsyncSession, actor: Actor, id_solicitud: int) -> DefinicionProyecto:
-    """Objetivo, alcance y fuera de alcance propuestos a partir de una solicitud que quien pide puede aprobar."""
-    exigir(actor.gestiona_equipo, "Solo Gerentes, Director y Administrador aprueban solicitudes")
+    """Objetivo, alcance y fuera de alcance propuestos a partir de una solicitud que quien pide puede armar."""
     s = await demanda_service.obtener(db, actor, id_solicitud)
+    exigir(demanda_service.puede_armar(actor, s), "Solo su encargado, los Gerentes, el Director o el Administrador arman el proyecto")
     empresa = await db.get(Empresa, s.id_empresa)
     area = await db.get(Area, s.id_area)
     tipo = await db.get(TipoProyecto, s.id_tipo_proyecto) if s.id_tipo_proyecto else None

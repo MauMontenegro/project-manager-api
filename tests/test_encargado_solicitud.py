@@ -7,7 +7,9 @@ from app.models.demanda import AvisoSolicitud, SolicitudDemanda
 from app.models.enums import RolSistema, TipoRecurso
 from app.models.proyecto import Proyecto
 from app.schemas.control import AprobarSolicitudIn, SolicitudUpdate
-from app.services import demanda_service
+from app.schemas.ia import DefinicionProyecto
+from app.schemas.proyecto import ProyectoCreate
+from app.services import demanda_service, ia_service, proyecto_service
 from tests.db import actor_de, con_db, nueva_solicitud, nuevo_usuario
 
 
@@ -132,3 +134,100 @@ async def test_dias_espera_solo_en_evaluacion(db):
     gerente, _, encargado, s = await _escenario(db)
     r = await demanda_service.aprobar(db, actor_de(gerente), s.id_solicitud, AprobarSolicitudIn(id_encargado=encargado.id_usuario))
     assert r.dias_espera is None
+
+
+# ---------- Armar el proyecto ----------
+async def _aprobada(db, departamentos=None):
+    gerente, solicitante, encargado, s = await _escenario(db, departamentos=departamentos)
+    await demanda_service.aprobar(db, actor_de(gerente), s.id_solicitud, AprobarSolicitudIn(id_encargado=encargado.id_usuario))
+    return gerente, encargado, s
+
+
+def _alta(s, lider_id, **extra) -> ProyectoCreate:
+    datos = {"nombre_proyecto": s.titulo, "objetivo": "Objetivo de prueba", "lider_id": lider_id, "id_solicitud": s.id_solicitud,
+             "departamento": "Desarrollo de Software"}
+    return ProyectoCreate(**(datos | extra))
+
+
+async def _estado(db, s):
+    return await db.scalar(select(SolicitudDemanda.estado_demanda).where(SolicitudDemanda.id_solicitud == s.id_solicitud)
+                           .execution_options(populate_existing=True))
+
+
+@con_db
+async def test_encargado_usuario_arma_el_proyecto(db):
+    _, encargado, s = await _aprobada(db)
+    p = await proyecto_service.crear_proyecto(db, actor_de(encargado), _alta(s, encargado.id_usuario))
+    assert p.lider_id == encargado.id_usuario
+    assert await _estado(db, s) == "En Ejecución"
+    assert (await _avisos(db, s.id_solicitud))[(encargado.id_usuario, "Asignada")] is True
+
+
+@con_db
+async def test_gerente_arma_con_lider_encargado(db):
+    gerente, encargado, s = await _aprobada(db)
+    p = await proyecto_service.crear_proyecto(db, actor_de(gerente), _alta(s, encargado.id_usuario))
+    assert p.lider_id == encargado.id_usuario
+
+
+@con_db
+async def test_lider_distinto_al_encargado_falla(db):
+    gerente, _, s = await _aprobada(db)
+    with pytest.raises(BusinessRuleError, match="El líder es el encargado de la solicitud"):
+        await proyecto_service.crear_proyecto(db, actor_de(gerente), _alta(s, gerente.id_usuario))
+
+
+@con_db
+async def test_otro_usuario_no_arma(db):
+    _, encargado, s = await _aprobada(db)
+    with pytest.raises(ForbiddenError):
+        await proyecto_service.crear_proyecto(db, actor_de(await nuevo_usuario(db)), _alta(s, encargado.id_usuario))
+
+
+@con_db
+async def test_armar_exige_aprobada(db):
+    gerente, _, encargado, s = await _escenario(db)
+    with pytest.raises(BusinessRuleError, match="Apruébala"):
+        await proyecto_service.crear_proyecto(db, actor_de(gerente), _alta(s, encargado.id_usuario))
+
+
+@con_db
+async def test_conjunto_armado_por_encargado(db):
+    _, encargado, s = await _aprobada(db, departamentos=["Desarrollo de Software", "Procesos"])
+    lider_procesos = await nuevo_usuario(db)
+    alta = _alta(s, encargado.id_usuario, departamento=None, es_conjunto=True, subproyectos=[
+        {"departamento": "Desarrollo de Software", "lider_id": encargado.id_usuario},
+        {"departamento": "Procesos", "lider_id": lider_procesos.id_usuario},
+    ])
+    p = await proyecto_service.crear_proyecto(db, actor_de(encargado), alta)
+    assert p.es_conjunto and p.lider_id == encargado.id_usuario
+    assert sorted(h.lider_id for h in p.subproyectos) == sorted([encargado.id_usuario, lider_procesos.id_usuario])
+
+
+@con_db
+async def test_borrar_proyecto_regresa_a_por_armar(db):
+    _, encargado, s = await _aprobada(db)
+    p = await proyecto_service.crear_proyecto(db, actor_de(encargado), _alta(s, encargado.id_usuario))
+    admin = await nuevo_usuario(db, RolSistema.ADMINISTRADOR)
+    await proyecto_service.eliminar_proyecto(db, actor_de(admin), p.id_proyecto)
+    assert await _estado(db, s) == "Aprobada"
+    assert await db.scalar(select(SolicitudDemanda.id_encargado).where(SolicitudDemanda.id_solicitud == s.id_solicitud)) == encargado.id_usuario
+
+
+@con_db
+async def test_definir_con_ia_mismo_permiso_que_armar(db):
+    _, encargado, s = await _aprobada(db)
+    # Quien no la ve recibe 404, como en el resto de la API.
+    with pytest.raises((ForbiddenError, NotFoundError)):
+        await ia_service.definir_proyecto(db, actor_de(await nuevo_usuario(db)), s.id_solicitud)
+    original = ia_service._generar
+
+    async def falso(*_a, **_k):
+        return DefinicionProyecto(objetivo="o", alcance="a", fuera_de_alcance="f")
+
+    ia_service._generar = falso
+    try:
+        r = await ia_service.definir_proyecto(db, actor_de(encargado), s.id_solicitud)
+    finally:
+        ia_service._generar = original
+    assert r.objetivo == "o"
