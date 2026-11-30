@@ -32,7 +32,7 @@ from app.schemas.control import (
 )
 from app.services import (
     auditoria_service, calendario, configuracion_service, conjunto_service, finanzas_service, pronostico_service, semaforo_service,
-    tarea_service, visibilidad,
+    historial_fechas_service, tarea_service, visibilidad,
 )
 
 MSG_GESTION = "Solo el líder del proyecto, el Gerente de su departamento o el Administrador gestionan su plan"
@@ -238,7 +238,7 @@ async def eliminar_cambio(db: AsyncSession, actor: Actor, id_proyecto: int, id_c
     await db.commit()
 
 
-async def _aplicar(db: AsyncSession, proyecto: Proyecto, cambio: SolicitudCambio) -> list[str]:
+async def _aplicar(db: AsyncSession, actor: Actor, proyecto: Proyecto, cambio: SolicitudCambio) -> list[str]:
     config = await configuracion_service.obtener(db)
     hechos: list[str] = []
     if cambio.impacto_dias:
@@ -251,9 +251,13 @@ async def _aplicar(db: AsyncSession, proyecto: Proyecto, cambio: SolicitudCambio
         for p in destino:
             if p.fecha_comprometida is None:
                 continue
+            antes = {c: getattr(p, c) for c in historial_fechas_service.CAMPOS}
             p.fecha_comprometida = sumar_habiles(config, p.fecha_comprometida, cambio.impacto_dias)
             if p.fecha_tentativa and p.fecha_tentativa < p.fecha_comprometida:
                 p.fecha_tentativa = p.fecha_comprometida
+            for campo, anterior in antes.items():
+                historial_fechas_service.registrar(db, actor, p, campo, anterior, getattr(p, campo), cambio.descripcion,
+                                                   id_solicitud_cambio=cambio.id_cambio)
             await tarea_service.validar_proyecto_contra_tareas(db, p)
         if destino:
             hechos.append(f"fecha comprometida {cambio.impacto_dias:+d} días hábiles")
@@ -287,7 +291,7 @@ async def decidir_cambio(db: AsyncSession, actor: Actor, id_proyecto: int, id_ca
     cambio.revisado_por_nombre = f"{actor.nombre} (por {externo})" if externo and not es_po else actor.nombre
     resumen = f"{'Aprobó' if data.aprobar else 'Rechazó'} el cambio «{cambio.titulo}»"
     if data.aprobar:
-        hechos = await _aplicar(db, proyecto, cambio)
+        hechos = await _aplicar(db, actor, proyecto, cambio)
         if proyecto.es_conjunto:  # sus fechas se consolidan de los subproyectos que se acaban de mover
             await conjunto_service.consolidar(db, proyecto)
         # Las tareas conservan su línea base: los atrasos que ya traían siguen explicándose por sus bloqueos.

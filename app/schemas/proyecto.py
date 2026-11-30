@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
@@ -135,6 +135,10 @@ class ProyectoUpdate(BaseModel):
     )
     empresas_impactadas: list[EmpresaImpactadaIn] | None = Field(
         default=None, description="Si se envía, reemplaza la lista completa (`[]` las quita todas)."
+    )
+    motivo_fechas: str | None = Field(
+        default=None, max_length=2000,
+        description="Por qué cambian la fecha tentativa o la comprometida; queda en el historial. Obligatorio al mover una comprometida que ya tenía valor.",
     )
 
     @model_validator(mode="after")
@@ -316,3 +320,20 @@ class CostoProyecto(BaseModel):
     monto_gastos_pagado: Decimal | None = None
     monto_total_planeado: Decimal | None = Field(description="Horas internas + contratos + gastos")
     monto_total_ejercido: Decimal | None = Field(description="Horas registradas + pagos a proveedores + gastos pagados")
+
+
+class CambioFechaRead(BaseModel):
+    """Una entrada del historial de fechas del proyecto (en un conjunto, también de sus subproyectos)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id_cambio_fecha: int
+    id_proyecto: int
+    nombre_proyecto: str
+    campo: str = Field(description="`fecha_tentativa` o `fecha_comprometida`")
+    fecha_anterior: date | None = Field(description="Nula en la fecha inicial")
+    fecha_nueva: date | None
+    motivo: str | None
+    actor_nombre: str
+    fecha: datetime
+    id_solicitud_cambio: int | None = Field(description="El cambio aprobado que la movió, si fue así")

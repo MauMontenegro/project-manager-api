@@ -1,7 +1,7 @@
 from app.models.calendario_google import ConexionCalendario
 from app.models.configuracion import ConfiguracionLaboral
 from app.models.control import (
-    BeneficioRealizado, GastoProyecto, LeccionAprendida, LineaBaseProyecto, RegistroHoras, ReporteEstatus, Riesgo, SolicitudCambio,
+    BeneficioRealizado, CambioFechaProyecto, GastoProyecto, LeccionAprendida, LineaBaseProyecto, RegistroHoras, ReporteEstatus, Riesgo, SolicitudCambio,
 )
 from app.models.demanda import AvisoSolicitud, SolicitudDemanda, TipoProyecto
 from app.models.departamento import Etiqueta, PlantillaEtapa, PlantillaProyecto
@@ -31,6 +31,7 @@ __all__ = [
     "ReporteEstatus",
     "Riesgo",
     "SolicitudCambio",
+    "CambioFechaProyecto",
     "AsignacionRecurso",
     "Ausencia",
     "Bitacora",

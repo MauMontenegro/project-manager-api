@@ -22,7 +22,7 @@ from app.models.tablas_uniones import AsignacionRecurso, ProyectoEmpresaImpactad
 from app.services import (
     auditoria_service, avance_service, conjunto_service, configuracion_service, demanda_service, departamento_service, desfase_service,
     documento_service,
-    equipo_service, equipo_trabajo_service, semaforo_service, tarea_service,
+    equipo_service, equipo_trabajo_service, historial_fechas_service, semaforo_service, tarea_service,
 )
 from app.schemas.equipo import AsignacionPersonaRead
 from app.schemas.proyecto import (
@@ -245,6 +245,9 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
     await demanda_service.cerrar_aviso_encargado(db, solicitud.id_solicitud)
 
     await db.flush()
+    # El historial de fechas arranca con las iniciales (las de un conjunto se consolidan de sus subproyectos).
+    for p in proyecto.subproyectos if data.es_conjunto else [proyecto]:
+        historial_fechas_service.registrar_iniciales(db, actor, p)
     # Los adjuntos de la solicitud pasan a ser documentos del proyecto (del conjunto, si lo es).
     await db.execute(
         update(Documento).where(Documento.id_solicitud == solicitud.id_solicitud).values(id_proyecto=proyecto.id_proyecto)
@@ -353,6 +356,15 @@ async def actualizar_proyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
             nuevas.append(fila)
         proyecto.empresas_impactadas = nuevas
 
+    motivo = cambios.pop("motivo_fechas", None)
+    for campo in historial_fechas_service.CAMPOS:
+        if campo not in cambios or cambios[campo] == getattr(proyecto, campo):
+            continue
+        anterior = getattr(proyecto, campo)
+        if campo == "fecha_comprometida" and anterior is not None and not (motivo or "").strip():
+            raise BusinessRuleError("Indica el motivo del cambio de la fecha comprometida")
+        historial_fechas_service.registrar(db, actor, proyecto, campo, anterior, cambios[campo], motivo)
+
     for campo, valor in cambios.items():
         setattr(proyecto, campo, valor)
     if not proyecto.es_conjunto:
@@ -426,6 +438,7 @@ async def agregar_subproyecto(db: AsyncSession, actor: Actor, id_proyecto: int, 
         hijo.estado_proyecto = EstadoProyecto.ACTIVO.value
         await avance_service.recalcular(db, hijo, por_tareas=False)
     await db.flush()
+    historial_fechas_service.registrar_iniciales(db, actor, hijo)
     auditoria_service.registrar(
         db, actor, entidad="proyecto", id_entidad=hijo.id_proyecto, id_proyecto=padre.id_proyecto, accion="alta",
         resumen=f"{data.departamento.value} se suma al proyecto conjunto",

@@ -12,7 +12,8 @@ from app.schemas.control import (
     LineaBaseRead, LineasBase, MaterializarIn, PresupuestoIn, PresupuestoRead, PronosticoRead, ReporteEstatusIn,
     ReporteEstatusRead, RiesgoIn, RiesgoRead, RiesgoUpdate, ValorGanado,
 )
-from app.services import control_service, finanzas_service, riesgo_service, seguimiento_service
+from app.schemas.proyecto import CambioFechaRead
+from app.services import control_service, finanzas_service, historial_fechas_service, riesgo_service, seguimiento_service
 
 router = APIRouter(prefix="/proyectos/{id_proyecto}", tags=["Control PMO"])
 
@@ -81,6 +82,13 @@ async def lineas_base(id_proyecto: int, db: DbSession, actor: CurrentActor):
 @router.post("/lineas-base", response_model=LineaBaseRead, status_code=status.HTTP_201_CREATED)
 async def fijar_linea_base(id_proyecto: int, data: LineaBaseIn, db: DbSession, actor: CurrentActor):
     return await control_service.fijar_linea_base(db, actor, id_proyecto, data)
+
+
+@router.get("/historial-fechas", response_model=list[CambioFechaRead])
+async def historial_fechas(id_proyecto: int, db: DbSession, actor: CurrentActor):
+    """Cambios de la fecha tentativa y la comprometida con su motivo, más reciente primero (en un conjunto, también los
+    de sus subproyectos)."""
+    return await historial_fechas_service.listar(db, actor, id_proyecto)
 
 
 @router.get("/cambios", response_model=list[CambioRead])

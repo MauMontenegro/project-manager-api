@@ -220,3 +220,24 @@ class LeccionAprendida(Base):
     fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     proyecto: Mapped[Proyecto] = relationship(back_populates="lecciones")
+
+
+class CambioFechaProyecto(Base):
+    """Historial de la fecha tentativa y la comprometida del proyecto: de cuál a cuál, quién, cuándo y por qué. Las
+    fechas iniciales se guardan al crearlo (sin anterior); un cambio aprobado guarda su solicitud."""
+
+    __tablename__ = "cambio_fecha_proyecto"
+    __table_args__ = (
+        CheckConstraint("campo IN ('fecha_tentativa', 'fecha_comprometida')", name="campo"),
+    )
+
+    id_cambio_fecha: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id_proyecto: Mapped[int] = mapped_column(BigInteger, ForeignKey("proyecto.id_proyecto", **CASCADE), index=True)
+    campo: Mapped[str] = mapped_column(String(30))
+    fecha_anterior: Mapped[date | None] = mapped_column(Date)
+    fecha_nueva: Mapped[date | None] = mapped_column(Date)
+    motivo: Mapped[str | None] = mapped_column(Text)
+    id_actor: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("usuario.id_usuario", **SET_NULL))
+    actor_nombre: Mapped[str] = mapped_column(String(150))
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    id_solicitud_cambio: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("solicitud_cambio.id_cambio", **SET_NULL))
