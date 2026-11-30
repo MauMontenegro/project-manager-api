@@ -259,18 +259,10 @@ async def horas_en_tareas(db: AsyncSession, id_proyecto: int, *, excluir: int | 
     return Decimal(await db.scalar(stmt))
 
 
-async def _validar_limites(
-    db: AsyncSession, proyecto: Proyecto, *, inicio: date | None, fin: date | None, horas: Decimal,
-    excluir: int | None = None,
-) -> None:
-    """La tarea no puede pasar del fin del proyecto (se planea antes de iniciarlo) ni exceder su presupuesto de horas (el de un
-    conjunto es la suma del de sus subproyectos: sus tareas propias no lo consumen)."""
-    for nombre, valor in (("El inicio", inicio), ("La fecha límite", fin)):
-        if valor is None:
-            continue
-        if proyecto.fecha_fin and valor > proyecto.fecha_fin:
-            raise BusinessRuleError(f"{nombre} de la tarea ({_f(valor)}) es posterior al fin del proyecto ({_f(proyecto.fecha_fin)})")
-
+async def _validar_presupuesto(db: AsyncSession, proyecto: Proyecto, *, horas: Decimal, excluir: int | None = None) -> None:
+    """La tarea no puede exceder el presupuesto de horas del proyecto (el de un conjunto es la suma del de sus
+    subproyectos: sus tareas propias no lo consumen). Las fechas del proyecto no la limitan: el atraso se ve en sus
+    desfases."""
     if proyecto.horas_presupuestadas is not None and not proyecto.es_conjunto:
         usadas = await horas_en_tareas(db, proyecto.id_proyecto, excluir=excluir)
         disponibles = proyecto.horas_presupuestadas - usadas
@@ -282,7 +274,8 @@ async def _validar_limites(
 
 
 async def validar_proyecto_contra_tareas(db: AsyncSession, proyecto: Proyecto) -> None:
-    """Al editar fechas o presupuesto del proyecto, sus tareas existentes deben seguir cabiendo."""
+    """Al editar fechas o presupuesto del proyecto: el fin no antecede al registro y las horas de sus tareas caben en el
+    presupuesto. Las tareas pueden quedar después de sus fechas."""
     if proyecto.fecha_fin and proyecto.fecha_fin < proyecto.fecha_registro:
         raise BusinessRuleError("La fecha de fin del proyecto no puede ser anterior a su registro")
     if proyecto.horas_presupuestadas is not None:
@@ -291,13 +284,6 @@ async def validar_proyecto_contra_tareas(db: AsyncSession, proyecto: Proyecto) -
             raise BusinessRuleError(
                 f"El presupuesto ({proyecto.horas_presupuestadas} h) es menor que las horas ya asignadas en tareas ({usadas} h)"
             )
-    fuera = []
-    if proyecto.fecha_fin:
-        fuera.append(or_(Tarea.fecha_inicio > proyecto.fecha_fin, Tarea.fecha_fin > proyecto.fecha_fin))
-    if fuera:
-        n = await db.scalar(select(func.count()).where(Tarea.id_proyecto == proyecto.id_proyecto, or_(*fuera)))
-        if n:
-            raise BusinessRuleError(f"{n} tarea(s) quedarían fuera de las nuevas fechas del proyecto: ajústalas primero")
 
 
 # ---------- Trazabilidad (bitácora, entidad = "tarea") ----------
@@ -512,7 +498,7 @@ async def crear_tarea(db: AsyncSession, actor: Actor, id_proyecto: int, data: Ta
     await _validar_persona(db, proyecto, data.id_usuario)
     await _validar_proveedor(db, proyecto, data.id_proveedor)
     horas = Decimal(0) if data.id_proveedor is not None else data.horas_asignadas
-    await _validar_limites(db, proyecto, inicio=data.fecha_inicio, fin=data.fecha_fin, horas=horas)
+    await _validar_presupuesto(db, proyecto, horas=horas)
     dependencias = await _resolver_dependencias(db, proyecto, data.dependencias)
 
     tarea = Tarea(id_proyecto=id_proyecto, **data.model_dump(exclude={"dependencias"}))
@@ -589,10 +575,8 @@ async def actualizar_tarea(db: AsyncSession, actor: Actor, id_tarea: int, data: 
         _fechas_coherentes(tarea.fecha_inicio, tarea.fecha_fin)
     except ValueError as e:
         raise BusinessRuleError(str(e)) from e
-    if {"fecha_inicio", "fecha_fin", "horas_asignadas"} & cambios.keys():
-        await _validar_limites(
-            db, proyecto, inicio=tarea.fecha_inicio, fin=tarea.fecha_fin, horas=tarea.horas_asignadas, excluir=tarea.id_tarea,
-        )
+    if "horas_asignadas" in cambios:
+        await _validar_presupuesto(db, proyecto, horas=tarea.horas_asignadas, excluir=tarea.id_tarea)
     _marcar_finalizacion(tarea)
     await _registrar_cambios(db, actor, tarea, antes, nota=_nota_reprogramacion(reprogramacion))
 

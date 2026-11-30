@@ -83,3 +83,24 @@ def actor_de(u: Usuario) -> Actor:
         id_usuario=u.id_usuario, nombre=u.nombre, correo=u.correo, rol=RolSistema(u.rol),
         departamento=Departamento(u.departamento) if u.departamento else None,
     )
+
+
+async def proyecto_con_fechas(db: AsyncSession, tentativa=None, comprometida=None, *, conjunto: bool = False):
+    """Proyecto armado desde una solicitud aprobada (líder = encargado). Con `conjunto`, Desarrollo + Procesos.
+    Devuelve (proyecto recién leído, actor del gerente)."""
+    from app.schemas.control import AprobarSolicitudIn
+    from app.schemas.proyecto import ProyectoCreate
+    from app.services import demanda_service, proyecto_service
+
+    gerente = await nuevo_usuario(db, RolSistema.GERENTE)
+    deptos = ["Desarrollo de Software", "Procesos"] if conjunto else ["Desarrollo de Software"]
+    s = await nueva_solicitud(db, gerente, departamentos=deptos)
+    await demanda_service.aprobar(db, actor_de(gerente), s.id_solicitud, AprobarSolicitudIn(id_encargado=gerente.id_usuario))
+    datos = {"nombre_proyecto": "Proyecto de prueba", "objetivo": "Objetivo", "lider_id": gerente.id_usuario,
+             "id_solicitud": s.id_solicitud, "fecha_tentativa": tentativa, "fecha_comprometida": comprometida}
+    if conjunto:
+        datos |= {"es_conjunto": True, "subproyectos": [{"departamento": d, "lider_id": gerente.id_usuario} for d in deptos]}
+    else:
+        datos["departamento"] = deptos[0]
+    p = await proyecto_service.crear_proyecto(db, actor_de(gerente), ProyectoCreate(**datos))
+    return p, actor_de(gerente)
