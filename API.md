@@ -66,7 +66,7 @@ Solo el portafolio (`GET /proyectos`) devuelve un envoltorio con total. El resto
 El frontend debe distinguir ambos 422 comprobando si `detail` es `string` o `array`.
 
 ```json
-{ "detail": "El estatus 'Pausado' no está permitido en 'Análisis y Viabilidad'. Permitidos: Sin Iniciar, Activo, En Revisión, Cancelado" }
+{ "detail": "El estatus 'Pausado' no está permitido en 'Análisis y Viabilidad'. Permitidos: Sin atender, Activo, En Revisión, Cancelado" }
 ```
 
 ---
@@ -112,7 +112,7 @@ Los valores se envían y reciben **tal cual** se muestran aquí.
 | `RolSistema` | `Administrador`, `Gerente`, `Líder`, `Usuario` |
 | `NivelSkill` | `Básico`, `Intermedio`, `Experto` |
 | `TipoAusencia` | `Vacaciones`, `Permiso`, `Incapacidad`, `Capacitación`, `Otro` |
-| `EstadoProyecto` | `Sin Iniciar`, `Activo`, `En Revisión`, `Pausado`, `Cancelado`, `Completado` (un bloqueo se registra como bloqueo, no como estatus) |
+| `EstadoProyecto` | `Sin atender`, `En curso`, `En Revisión`, `Pausado`, `Cancelado`, `Finalizado` (un bloqueo se registra como bloqueo, no como estatus) |
 | `Semaforo` | `Verde`, `Amarillo`, `Rojo` |
 | `NivelImpacto` | `Alto`, `Medio`, `Bajo` |
 | `NombreEtapa` | `Análisis y Viabilidad`, `Diseño y Planificación`, `Construcción y Ejecución`, `Pruebas y Validación`, `Despliegue y Cierre` |
@@ -150,32 +150,32 @@ Orden de creación obligatorio (por FKs): **Empresa → Área → Usuario → Pr
 
    | # | Etapa | Porción del avance | Estatus permitidos | Qué pasa |
    | :-: | :--- | :--- | :--- | :--- |
-   | 1 | `Análisis y Viabilidad` | 0 – 20 % | `Sin Iniciar`, `Activo`, `En Revisión`, `Cancelado` | Se define el "Qué" (levantamientos, requerimientos, viabilidad) |
-   | 2 | `Diseño y Planificación` | 20 – 40 % | `Activo`, `En Revisión`, `Pausado`, `Cancelado` | Se define el "Cómo" (arquitectura, cronogramas, flujos To-Be) |
-   | 3 | `Construcción y Ejecución` | 40 – 60 % | `Activo`, `Pausado`, `Cancelado` | Se construye (programar, instalar hardware, redactar manuales) |
-   | 4 | `Pruebas y Validación` | 60 – 80 % | `Activo`, `En Revisión`, `Cancelado` | Se valida (QA, UAT, pruebas de estrés, simulaciones) |
-   | 5 | `Despliegue y Cierre` | 80 – 100 % | `Activo`, `Completado` | Se lanza y finaliza (Go-Live, encendido, capacitación, cierre) |
+   | 1 | `Análisis y Viabilidad` | 0 – 20 % | `Sin atender`, `En curso`, `En Revisión`, `Cancelado` | Se define el "Qué" (levantamientos, requerimientos, viabilidad) |
+   | 2 | `Diseño y Planificación` | 20 – 40 % | `En curso`, `En Revisión`, `Pausado`, `Cancelado` | Se define el "Cómo" (arquitectura, cronogramas, flujos To-Be) |
+   | 3 | `Construcción y Ejecución` | 40 – 60 % | `En curso`, `Pausado`, `Cancelado` | Se construye (programar, instalar hardware, redactar manuales) |
+   | 4 | `Pruebas y Validación` | 60 – 80 % | `En curso`, `En Revisión`, `Cancelado` | Se valida (QA, UAT, pruebas de estrés, simulaciones) |
+   | 5 | `Despliegue y Cierre` | 80 – 100 % | `En curso`, `Finalizado` | Se lanza y finaliza (Go-Live, encendido, capacitación, cierre) |
 
-   - Un proyecto nace en `Análisis y Viabilidad` · `Sin Iniciar` · 0 %, con sus cinco etapas creadas.
+   - Un proyecto nace en `Análisis y Viabilidad` · `Sin atender` · 0 %, con sus cinco etapas creadas.
    - Se avanza solo a la **siguiente** etapa; se puede **regresar** a cualquier anterior (retrabajo).
-   - El estatus debe estar entre los permitidos por la etapa. Al cambiar de etapa sin indicar estatus se usa `Activo`.
-   - **Avance**: cada etapa aporta 20 % × tareas `Finalizado` / tareas de la etapa. Una etapa sin tareas aporta su 20 % si ya se pasó y 0 % si es la actual o posterior. Un proyecto `Completado` está al 100 %. El avance no se envía nunca.
-   - **Avance automático**: al finalizar la última tarea pendiente de la etapa actual, el proyecto pasa solo a la siguiente etapa como `Activo` (en la etapa 5 queda `Completado`). Un proyecto `Sin Iniciar` pasa a `Activo` en cuanto quien lo gestiona saca una de sus tareas de `Pendiente`. Los cambios manuales de ciclo no disparan este avance (así se puede regresar a una etapa ya terminada).
-   - `Completado` fija `fecha_real_cierre` (la enviada o, por defecto, hoy). `Completado` y `Cancelado` son definitivos: tampoco admiten cambios en sus tareas.
-   - Las etapas anteriores a la actual quedan `Completado`; la actual toma el estatus del proyecto; las posteriores, `Sin Iniciar`.
+   - El estatus debe estar entre los permitidos por la etapa. Al cambiar de etapa sin indicar estatus se usa `En curso`.
+   - **Avance**: cada etapa aporta 20 % × tareas `Finalizado` / tareas de la etapa. Una etapa sin tareas aporta su 20 % si ya se pasó y 0 % si es la actual o posterior. Un proyecto `Finalizado` está al 100 %. El avance no se envía nunca.
+   - **Avance automático**: al finalizar la última tarea pendiente de la etapa actual, el proyecto pasa solo a la siguiente etapa como `En curso` (en la etapa 5 queda `Finalizado`). Un proyecto `Sin atender` pasa a `En curso` en cuanto quien lo gestiona saca una de sus tareas de `Pendiente`. Los cambios manuales de ciclo no disparan este avance (así se puede regresar a una etapa ya terminada).
+   - `Finalizado` fija `fecha_real_cierre` (la enviada o, por defecto, hoy). `Finalizado` y `Cancelado` son definitivos: tampoco admiten cambios en sus tareas.
+   - Las etapas anteriores a la actual quedan `Finalizado`; la actual toma el estatus del proyecto; las posteriores, `Sin atender`.
 
    Etapa y estatus **no** se editan con `PATCH /proyectos/{id}`; solo con `PATCH /proyectos/{id}/estado` (o solos, por las tareas).
 2. **Líder activo.** `lider_id` debe ser un usuario existente y `activo = true`.
 3. **Solicitud obligatoria y única.** Todo proyecto nace de una solicitud aprobada (`Aprobada`, «Por armar»), que solo puede originar uno; su líder es el encargado de la solicitud y al crearlo pasa a `En Ejecución`.
 4. **Empresas impactadas.** Una empresa puede impactarse en varias de sus áreas (una entrada por área, cada una con su nivel y notas); no se puede repetir la misma empresa + área en un proyecto. Empresas y áreas deben existir y cada área pertenecer a su empresa.
 5. **Etapas.** Son siempre las cinco macro-etapas (orden 1–5); no se crean ni se borran. Solo se planifican horas y fechas.
-6. **Asignaciones.** Son por proyecto completo: el usuario debe estar activo, el proyecto no puede estar `Completado` ni `Cancelado`, y un usuario no puede asignarse dos veces al mismo proyecto.
+6. **Asignaciones.** Son por proyecto completo: el usuario debe estar activo, el proyecto no puede estar `Finalizado` ni `Cancelado`, y un usuario no puede asignarse dos veces al mismo proyecto.
 7. **Semáforo calculado.** `semaforo` no se envía (si llega, se ignora): el backend lo calcula y explica en `semaforo_motivo`.
    - *Avance esperado a hoy*: cada etapa con `fecha_inicio_est` y `fecha_fin_est` cubre su 20 % (regla 1) de forma lineal entre esas fechas.
    - `Rojo`: fecha comprometida vencida sin completar, o avance real ≥ 15 puntos por debajo del esperado.
    - `Amarillo`: entre 5 y 15 puntos por debajo, o faltan ≤ 14 días para la fecha comprometida y aún no está en `Despliegue y Cierre`.
    - `Verde`: en cualquier otro caso (incluye proyectos sin fechas para evaluar).
-   - `Completado`: `Verde`, o `Rojo` si cerró después de la fecha comprometida. `Cancelado`: conserva su último semáforo.
+   - `Finalizado`: `Verde`, o `Rojo` si cerró después de la fecha comprometida. `Cancelado`: conserva su último semáforo.
    - Se recalcula al crear, editar, cambiar el ciclo o planificar etapas, y una vez al día al consultar el portafolio o un proyecto.
 8. **Bloqueos.** Se reportan sobre una tarea (o una etapa). `dias_impacto`/`horas_impacto` son tiempo **hábil** calculado por el backend (nunca se envían); un bloqueo sin `fecha_fin_bloqueo` está **abierto** y devuelve su tiempo hasta ahora. Ver §6.6.
 9. **Usuarios.** El correo es único. `DELETE` es una **baja lógica** (`activo = false`): el usuario sigue apareciendo en los listados salvo que se filtre por `activo=true`.
@@ -302,7 +302,7 @@ Historial de cambios que afectan a la persona (altas, ediciones con `cambios: {c
 
 **`GET /capacidad`** — Query: `desde` (se ajusta al lunes; default hoy), `semanas` (1–26, default 12), `id_usuario` o filtros `departamento`, `id_puesto`, `tipo_recurso`, `skill`, `nivel_min`. Devuelve por persona activa `{id_usuario, capacidad_planificable, semanas: [{inicio, horas_disponibles, horas_asignadas, utilizacion, dias_ausencia}]}`. `horas_asignadas` de cada semana son las horas de tareas que caen en ella.
 
-Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la semana = planificable × días hábiles sin ausencia / 5; la carga sale solo de las tareas no finalizadas: sus horas se reparten entre los días hábiles de sus fechas. Las asignaciones no consumen capacidad. No cuentan tareas de etapas `Completado`/`Cancelado` ni proyectos `Completado`, `Cancelado` o `Pausado`. `utilizacion` es `null` si no hay horas disponibles.
+Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la semana = planificable × días hábiles sin ausencia / 5; la carga sale solo de las tareas no finalizadas: sus horas se reparten entre los días hábiles de sus fechas. Las asignaciones no consumen capacidad. No cuentan tareas de etapas `Finalizado`/`Cancelado` ni proyectos `Finalizado`, `Cancelado` o `Pausado`. `utilizacion` es `null` si no hay horas disponibles.
 
 ---
 
@@ -313,7 +313,7 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
 { "id_proyecto": 1, "nombre_proyecto": "Portal", "problema_oportunidad": "...", "objetivo": "...",
   "alcance": "...", "fuera_de_alcance": "...", "fecha_tentativa": null, "fecha_comprometida": "2026-12-15",
   "fecha_registro": "2026-09-20", "fecha_inicio": "2026-10-01", "fecha_real_cierre": null, "horas_presupuestadas": "400.00", "horas_presupuestadas_manual": false, "id_solicitud": null, "lider_id": 1,
-  "etapa_actual": "Construcción y Ejecución", "estado_proyecto": "Activo", "porcentaje_avance": "42.00",
+  "etapa_actual": "Construcción y Ejecución", "estado_proyecto": "En curso", "porcentaje_avance": "42.00",
   "semaforo": "Amarillo", "semaforo_motivo": "Avance 42 % vs. 50 % esperado",
   "departamento": "Infraestructura", "es_conjunto": false, "id_proyecto_padre": null,
   "etiquetas": [ { "id_etiqueta": 3, "departamento": "Infraestructura", "nombre": "Redes", "color": "#2563eb" } ],
@@ -347,7 +347,7 @@ Arma el proyecto de una solicitud aprobada: `id_solicitud` es **obligatorio** (`
 | `subproyectos` | array | en conjunto | `[{ departamento, lider_id }]`, mínimo dos departamentos distintos. Cada subproyecto copia los textos y las fechas del conjunto |
 | `etiquetas` | int[] | no | ids de etiquetas de sus departamentos (en un conjunto, cada subproyecto recibe las de su departamento) |
 
-`etapa_actual`, `estado_proyecto` y `porcentaje_avance` no se envían: inicia `Sin Iniciar` · 0 % en la primera etapa, con una copia de la plantilla de etapas de su departamento (§6.4.1).
+`etapa_actual`, `estado_proyecto` y `porcentaje_avance` no se envían: inicia `Sin atender` · 0 % en la primera etapa, con una copia de la plantilla de etapas de su departamento (§6.4.1).
 Errores: `404` (líder, solicitud, empresa o área inexistente); `409` solicitud ya usada; `422` líder inactivo, empresas repetidas, falta `id_area` o el área no es de esa empresa.
 
 #### `GET /proyectos` → `200` — Portafolio
@@ -371,7 +371,7 @@ Suma (`{ departamento, lider_id }`) o quita un departamento de un conjunto; ambo
 ```json
 { "etapa_actual": "Pruebas y Validación", "estado_proyecto": "En Revisión" }
 ```
-Todos los campos son opcionales, pero hay que enviar al menos uno de `etapa_actual` o `estado_proyecto`. El avance se recalcula con las tareas. `fecha_real_cierre` solo se usa al pasar a `Completado`. Aplica la regla 1 y devuelve `ProyectoDetalle`. Error `422` con el motivo (salto de etapa, estatus no permitido con la lista de válidos o proyecto ya `Completado`/`Cancelado`). En un **conjunto** solo se envía `etapa_actual` (siguiente o anterior); `estado_proyecto` da `422` porque se consolida de los subproyectos.
+Todos los campos son opcionales, pero hay que enviar al menos uno de `etapa_actual` o `estado_proyecto`. El avance se recalcula con las tareas. `fecha_real_cierre` solo se usa al pasar a `Finalizado`. Aplica la regla 1 y devuelve `ProyectoDetalle`. Error `422` con el motivo (salto de etapa, estatus no permitido con la lista de válidos o proyecto ya `Finalizado`/`Cancelado`). En un **conjunto** solo se envía `etapa_actual` (siguiente o anterior); `estado_proyecto` da `422` porque se consolida de los subproyectos.
 
 ---
 
@@ -380,9 +380,9 @@ Todos los campos son opcionales, pero hay que enviar al menos uno de `etapa_actu
 **`EtapaRead`** (copiada de la plantilla del departamento al crear el proyecto)
 ```json
 { "id_etapa": 1, "id_proyecto": 1, "nombre_etapa": "Construcción y Ejecución", "orden_secuencia": 3,
-  "descripcion": "Se construye: …", "estados_permitidos": ["Activo", "En Revisión", "Pausado", "Cancelado"],
+  "descripcion": "Se construye: …", "estados_permitidos": ["En curso", "En Revisión", "Pausado", "Cancelado"],
   "horas_estimadas": "120.00", "horas_efectivas_reales": "0.00",
-  "fecha_inicio_est": null, "fecha_fin_est": null, "estado_etapa": "Activo" }
+  "fecha_inicio_est": null, "fecha_fin_est": null, "estado_etapa": "En curso" }
 ```
 
 #### `PATCH /proyectos/{id_proyecto}/etapas/{id_etapa}` → `200`
@@ -408,7 +408,7 @@ Cada departamento tiene varias plantillas de fases; una es la **base** (se usa s
 | `DELETE /plantillas/{id}` | No la base (`422`). |
 
 #### `GET|PUT /departamentos/{departamento}/etapas` → `200`
-Compatibilidad: las etapas de la plantilla **base** `[{ departamento, orden, nombre, descripcion, estados_permitidos }]`. `PUT { "etapas": [{ nombre, descripcion? }] }` reemplaza la lista de la base (1–12, nombres únicos); solo afecta a los proyectos que se creen después. Los `estados_permitidos` no se configuran (desde 0041): `Activo`, `En Revisión`, `Pausado` y `Cancelado` en todas las etapas, `Sin Iniciar` además en la primera y `Completado` en la última; las etapas de conjuntos (`General`) solo llevan los fijos. Cada etapa pesa en el avance según sus horas estimadas (igual si alguna no tiene); cada tarea, según sus horas, y cuenta 0 % pendiente, 50 % iniciada y 100 % finalizada.
+Compatibilidad: las etapas de la plantilla **base** `[{ departamento, orden, nombre, descripcion, estados_permitidos }]`. `PUT { "etapas": [{ nombre, descripcion? }] }` reemplaza la lista de la base (1–12, nombres únicos); solo afecta a los proyectos que se creen después. Los `estados_permitidos` no se configuran (desde 0041): `En curso`, `En Revisión`, `Pausado` y `Cancelado` en todas las etapas, `Sin atender` además en la primera y `Finalizado` en la última; las etapas de conjuntos (`General`) solo llevan los fijos. Cada etapa pesa en el avance según sus horas estimadas (igual si alguna no tiene); cada tarea, según sus horas, y cuenta 0 % pendiente, 50 % iniciada y 100 % finalizada.
 
 #### `GET /etiquetas?departamento=` · `POST /departamentos/{departamento}/etiquetas` · `PATCH|DELETE /etiquetas/{id}`
 Etiqueta `{ id_etiqueta, departamento, nombre, color }` (`color` hexadecimal `#rrggbb`, nombre único por departamento sin distinguir mayúsculas: `409`). Al eliminarla se quita de los proyectos.
@@ -416,7 +416,7 @@ Etiqueta `{ id_etiqueta, departamento, nombre, color }` (`color` hexadecimal `#r
 ---
 
 #### `POST /proyectos/{id_proyecto}/iniciar` → `200`
-Sin cuerpo. Fija `fecha_inicio` en hoy y deja el proyecto `Activo`. Permiso: quien gestiona el proyecto (`403`). En un conjunto inicia todos sus subproyectos `Sin Iniciar`; su estatus e inicio se consolidan de ellos. `422` si es un subproyecto (inicia con su general), si ya no está `Sin Iniciar` o si el conjunto no tiene subproyectos por iniciar. Si quien lo gestiona lo arranca por otra vía (mueve una tarea o cambia de ciclo), el inicio se fija igual y, en un subproyecto, arrancan también los demás de su conjunto; regresar a `Sin Iniciar` lo borra. Un subproyecto agregado a un conjunto ya iniciado arranca al crearse.
+Sin cuerpo. Fija `fecha_inicio` en hoy y deja el proyecto `En curso`. Permiso: quien gestiona el proyecto (`403`). En un conjunto inicia todos sus subproyectos `Sin atender`; su estatus e inicio se consolidan de ellos. `422` si es un subproyecto (inicia con su general), si ya no está `Sin atender` o si el conjunto no tiene subproyectos por iniciar. Si quien lo gestiona lo arranca por otra vía (mueve una tarea o cambia de ciclo), el inicio se fija igual y, en un subproyecto, arrancan también los demás de su conjunto; regresar a `Sin atender` lo borra. Un subproyecto agregado a un conjunto ya iniciado arranca al crearse.
 
 ### 6.5 Asignación de recursos
 
@@ -433,10 +433,10 @@ La asignación solo dice quién participa en el proyecto y con qué rol; no llev
 | `id_usuario` | int | recurso activo |
 | `perfil_requerido` | string | 1–100 caracteres, texto libre (rol desempeñado) |
 
-Permiso: líder del proyecto, Gerentes o Administrador (`403`). El frontend muestra la carga actual de la persona en el periodo para decidir. Errores: `404` proyecto; `409` usuario ya asignado al proyecto; `422` usuario inactivo o proyecto `Completado`/`Cancelado`.
+Permiso: líder del proyecto, Gerentes o Administrador (`403`). El frontend muestra la carga actual de la persona en el periodo para decidir. Errores: `404` proyecto; `409` usuario ya asignado al proyecto; `422` usuario inactivo o proyecto `Finalizado`/`Cancelado`.
 
 #### `GET /proyectos/{id_proyecto}/asignaciones/candidatos/{id_usuario}/proyectos` → `200`
-Proyectos abiertos (ni `Completado` ni `Cancelado`) en los que participa la persona, de **cualquier departamento**, con el formato de `GET /usuarios/{id}/asignaciones`. Es la única lectura que no acota la visibilidad: solo la puede usar quien puede asignar en ese proyecto (`403`). `404` si no existe el proyecto o la persona.
+Proyectos abiertos (ni `Finalizado` ni `Cancelado`) en los que participa la persona, de **cualquier departamento**, con el formato de `GET /usuarios/{id}/asignaciones`. Es la única lectura que no acota la visibilidad: solo la puede usar quien puede asignar en ese proyecto (`403`). `404` si no existe el proyecto o la persona.
 
 #### `GET /proyectos/{id_proyecto}/asignaciones` → `200`
 Arreglo de `AsignacionRead`.
@@ -505,7 +505,7 @@ Solo registros equivocados (quien gestiona el proyecto); un bloqueo real se resu
 
 **`TareaRead`**
 ```json
-{ "id_tarea": 1, "id_proyecto": 1, "nombre_proyecto": "Portal", "estado_proyecto": "Activo",
+{ "id_tarea": 1, "id_proyecto": 1, "nombre_proyecto": "Portal", "estado_proyecto": "En curso",
   "departamento": "Desarrollo de Software", "id_proyecto_padre": null, "id_etapa": 3, "nombre_etapa": "Construcción y Ejecución", "orden_etapa": 3,
   "id_usuario": 2, "nombre_usuario": "Ana López", "titulo": "Maquetar login", "descripcion": null,
   "horas_asignadas": "6.00", "horas_reales": null, "fecha_inicio": "2026-10-20", "fecha_fin": "2026-10-22",
@@ -534,7 +534,7 @@ Solo registros equivocados (quien gestiona el proyecto); un bloqueo real se resu
 | `estado` | `EstadoTarea` | no | default `Pendiente` |
 | `dependencias` | int[] | no | tareas **del mismo proyecto** (en un conjunto o subproyecto, de cualquier parte del conjunto) que deben estar `Finalizado` antes de que esta salga de `Pendiente`; sin autodependencia ni ciclos (directos o indirectos) |
 
-Permiso: líder del proyecto, Gerentes o Administrador (`403`). Errores: `404` proyecto, etapa o usuario; `422` persona inactiva o ajena al proyecto, fechas incoherentes o fuera del proyecto, presupuesto de horas excedido o proyecto `Completado`/`Cancelado`.
+Permiso: líder del proyecto, Gerentes o Administrador (`403`). Errores: `404` proyecto, etapa o usuario; `422` persona inactiva o ajena al proyecto, fechas incoherentes o fuera del proyecto, presupuesto de horas excedido o proyecto `Finalizado`/`Cancelado`.
 
 #### `GET /proyectos/{id_proyecto}/tareas` → `200`
 Query opcional: `id_etapa`, `id_usuario`, `estado`. Ordenadas por fecha límite. En un conjunto devuelve la **vista general**: sus tareas generales y las de todos sus subproyectos (que se editan en el subproyecto).
@@ -543,7 +543,7 @@ Query opcional: `id_etapa`, `id_usuario`, `estado`. Ordenadas por fecha límite.
 Tareas de una persona en todos sus proyectos. Sin `id_usuario`, las de quien consulta (vacío si la sesión no está ligada a una persona del Equipo). Ver las de otra persona: solo Gerentes y Administrador (`403`). Query opcional: `estado`.
 
 #### `PATCH /tareas/{id_tarea}` → `200`
-Cuerpo parcial con los campos de alta (las fechas no aceptan `null`), más `horas_reales` (≥ 0 o `null` para borrarlas; solo en tareas `Finalizado`, si no `422`). La **persona asignada** solo puede cambiar `estado` (mover la tarjeta en el kanban) y `horas_reales`, y no puede sacar la tarea de `Pendiente` mientras el proyecto siga `Sin Iniciar` (`422`); el líder, Gerentes y Administrador pueden cambiar todo. `dependencias` reemplaza la lista completa (solo quien gestiona). **Regla de dependencias:** la tarea solo puede pasar a `En progreso`, `En revisión` o `Finalizado` si todas sus dependencias están `Finalizado` (`422` que lista las pendientes); `bloqueada: true` indica que aún no puede. Agregar una dependencia a una tarea ya iniciada no la regresa a `Pendiente`. Pasar a `Finalizado` registra `fecha_finalizacion` y recalcula el avance (regla 1), lo que puede hacer avanzar la etapa o completar el proyecto. Errores: `403`; `404`; `422` como en el alta.
+Cuerpo parcial con los campos de alta (las fechas no aceptan `null`), más `horas_reales` (≥ 0 o `null` para borrarlas; solo en tareas `Finalizado`, si no `422`). La **persona asignada** solo puede cambiar `estado` (mover la tarjeta en el kanban) y `horas_reales`, y no puede sacar la tarea de `Pendiente` mientras el proyecto siga `Sin atender` (`422`); el líder, Gerentes y Administrador pueden cambiar todo. `dependencias` reemplaza la lista completa (solo quien gestiona). **Regla de dependencias:** la tarea solo puede pasar a `En progreso`, `En revisión` o `Finalizado` si todas sus dependencias están `Finalizado` (`422` que lista las pendientes); `bloqueada: true` indica que aún no puede. Agregar una dependencia a una tarea ya iniciada no la regresa a `Pendiente`. Pasar a `Finalizado` registra `fecha_finalizacion` y recalcula el avance (regla 1), lo que puede hacer avanzar la etapa o completar el proyecto. Errores: `403`; `404`; `422` como en el alta.
 
 **Reprogramaciones y línea base.** Todo cambio de `fecha_inicio`/`fecha_fin` de una tarea de proyecto queda como reprogramación con su desfase en días hábiles. **Retrasar la fecha límite exige `motivo_cambio`** (`422` si falta); `id_bloqueo_causa` (opcional, un bloqueo de la tarea) atribuye el cambio a ese bloqueo.
 
