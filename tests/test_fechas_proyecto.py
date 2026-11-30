@@ -13,7 +13,9 @@ from app.models.tablas_uniones import AsignacionRecurso
 from app.schemas.control import CambioIn, DecisionCambioIn
 from app.schemas.proyecto import ProyectoUpdate
 from app.schemas.tarea import TareaCreate
-from app.services import calendario, control_service, historial_fechas_service, proyecto_service, tarea_service
+from app.services import (
+    calendario, configuracion_service, control_service, desfase_service, historial_fechas_service, proyecto_service, tarea_service,
+)
 from tests.db import con_db, proyecto_con_fechas
 
 HOY = calendario.hoy()
@@ -120,3 +122,29 @@ async def test_historial_de_conjunto_incluye_subproyectos(db):
     ids = {h.id_proyecto for h in historial}
     assert {h.id_proyecto for h in p.subproyectos} <= ids
     assert all(h.nombre_proyecto for h in historial)
+
+
+# ---------- Desfase contra la comprometida ----------
+async def _con_tarea_tarde(db, comprometida, dias_tarde):
+    p, _ = await proyecto_con_fechas(db, comprometida, comprometida)
+    config = await configuracion_service.obtener(db)
+    fin = control_service.sumar_habiles(config, comprometida, dias_tarde)
+    db.add(Tarea(id_proyecto=p.id_proyecto, id_usuario=p.lider_id, titulo="Tarde", horas_asignadas=Decimal(0),
+                 fecha_inicio=comprometida, fecha_fin=fin))
+    await db.flush()
+    await desfase_service.aplicar(db, [p])
+    return p
+
+
+@con_db
+async def test_desfase_comprometido(db):
+    comprometida = control_service.sumar_habiles(await configuracion_service.obtener(db), HOY, 1)
+    p = await _con_tarea_tarde(db, comprometida, 5)
+    assert p.desfase_comprometido_dias == 5
+
+
+@con_db
+async def test_sin_comprometida_es_nulo(db):
+    p, _ = await proyecto_con_fechas(db, HOY + timedelta(days=20))
+    await desfase_service.aplicar(db, [p])
+    assert p.desfase_comprometido_dias is None

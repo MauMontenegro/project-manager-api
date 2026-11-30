@@ -198,6 +198,9 @@ class SubproyectoRead(ProyectoBase):
     fecha_fin_esperada: date | None = Field(default=None, description="Cierre real, o fin proyectado (no antes de hoy)")
     desfase_dias: int | None = Field(default=None, description="Días hábiles del fin actual contra el plan inicial (+ tarde, − ventaja)")
     desfase_aprobado_dias: int = Field(default=0, description="Días ya aceptados con cambios aprobados")
+    desfase_comprometido_dias: int | None = Field(
+        default=None, description="Días hábiles del fin actual contra la fecha comprometida (+ tarde, − ventaja); nulo sin comprometida",
+    )
     etiquetas: list[EtiquetaRead] = Field(default_factory=list)
 
 

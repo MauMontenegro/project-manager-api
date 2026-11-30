@@ -9,6 +9,8 @@
   familia). Sin tareas, nulo: el cronograma usa entonces la fecha de inicio del proyecto.
 - `desfase_dias` = fin actual − plan inicial (positivo: tarde; negativo: ventaja). `desfase_aprobado_dias`: lo que ya se
   aceptó con cambios aprobados (comprometida actual − comprometida de la línea base v1).
+- `desfase_comprometido_dias` = fin actual − fecha comprometida (la consolidada, en un conjunto). Nulo sin comprometida:
+  las fechas del proyecto no limitan las tareas, marcan desde dónde se cuenta este desfase.
 """
 from collections.abc import Iterable
 from datetime import date
@@ -31,7 +33,8 @@ def _fin_de_tareas(base: LineaBaseProyecto, id_proyecto: int, familia: bool) -> 
 
 
 async def aplicar(db: AsyncSession, proyectos: Iterable[Proyecto]) -> None:
-    """Agrega `fecha_inicio_tareas`, `fecha_plan_inicial`, `plan_fijado`, `fecha_fin_esperada`, `desfase_dias` y `desfase_aprobado_dias` a
+    """Agrega `fecha_inicio_tareas`, `fecha_plan_inicial`, `plan_fijado`, `fecha_fin_esperada`, `desfase_dias`,
+    `desfase_comprometido_dias` y `desfase_aprobado_dias` a
     cada proyecto (y a los subproyectos de un conjunto, si están cargados)."""
     todos: list[Proyecto] = []
     for p in proyectos:
@@ -84,6 +87,9 @@ async def aplicar(db: AsyncSession, proyectos: Iterable[Proyecto]) -> None:
             )
         p.fecha_plan_inicial, p.plan_fijado, p.fecha_fin_esperada = plan, fijado, fin
         p.desfase_dias = calendario.dias_habiles_entre(config, plan, fin) if plan and fin else None
+        p.desfase_comprometido_dias = (
+            calendario.dias_habiles_entre(config, p.fecha_comprometida, fin) if p.fecha_comprometida and fin else None
+        )
         p.desfase_aprobado_dias = (
             calendario.dias_habiles_entre(config, base.fecha_comprometida, actual)
             if base is not None and base.fecha_comprometida and actual else 0
