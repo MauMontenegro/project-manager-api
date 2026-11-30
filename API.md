@@ -330,7 +330,7 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
 ```
 
 #### `POST /proyectos` → `201` (devuelve `ProyectoDetalle`)
-Arma el proyecto de una solicitud aprobada: `id_solicitud` es **obligatorio** (`422` sin ella o si no está `Aprobada`; `409` si ya originó un proyecto). `lider_id` debe ser el `id_encargado` de la solicitud (`422`). Permiso: su encargado (aunque sea `Usuario`) o cualquier `Gerente`, `Director` o `Administrador` (`403`). No hay creación directa.
+Arma el proyecto de una solicitud aprobada: `id_solicitud` es **obligatorio** (`422` sin ella o si no está `Aprobada`; `409` si ya originó un proyecto). `lider_id` debe ser el `id_encargado` de la solicitud (`422`). Sus departamentos (el del proyecto o los de sus subproyectos) deben ser exactamente los de la solicitud (`422`). Permiso: su encargado (aunque sea `Usuario`) o cualquier `Gerente`, `Director` o `Administrador` (`403`). No hay creación directa.
 
 | Campo | Tipo | Obligatorio | Notas |
 | :--- | :--- | :---: | :--- |

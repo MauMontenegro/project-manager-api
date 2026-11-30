@@ -205,6 +205,12 @@ async def crear_proyecto(db: AsyncSession, actor: Actor, data: ProyectoCreate) -
         raise BusinessRuleError("La solicitud aún no se aprueba: Apruébala con su encargado antes de armar el proyecto")
     if data.lider_id != solicitud.id_encargado:
         raise BusinessRuleError("El líder es el encargado de la solicitud")
+    # Los departamentos los decidió quien la aprobó; se cambian en la solicitud, no al armar.
+    pedidos = {sub.departamento.value for sub in data.subproyectos} if data.es_conjunto else {data.departamento.value}
+    if pedidos != set(solicitud.departamentos):
+        raise BusinessRuleError(
+            f"El proyecto debe ser de los departamentos aprobados en la solicitud: {', '.join(solicitud.departamentos)}"
+        )
 
     await _validar_empresas_impactadas(db, data.empresas_impactadas)
     if data.id_equipo_trabajo is not None:

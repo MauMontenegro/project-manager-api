@@ -231,3 +231,17 @@ async def test_definir_con_ia_mismo_permiso_que_armar(db):
     finally:
         ia_service._generar = original
     assert r.objetivo == "o"
+
+
+@con_db
+async def test_armar_respeta_los_departamentos_aprobados(db):
+    _, encargado, s = await _aprobada(db)  # aprobada solo para Desarrollo de Software
+    with pytest.raises(BusinessRuleError, match="departamentos aprobados"):
+        await proyecto_service.crear_proyecto(db, actor_de(encargado), _alta(s, encargado.id_usuario, departamento="Infraestructura"))
+    otro = await nuevo_usuario(db)
+    conjunto = _alta(s, encargado.id_usuario, departamento=None, es_conjunto=True, subproyectos=[
+        {"departamento": "Desarrollo de Software", "lider_id": encargado.id_usuario},
+        {"departamento": "Procesos", "lider_id": otro.id_usuario},
+    ])
+    with pytest.raises(BusinessRuleError, match="departamentos aprobados"):
+        await proyecto_service.crear_proyecto(db, actor_de(encargado), conjunto)
