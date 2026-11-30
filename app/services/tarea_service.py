@@ -31,7 +31,6 @@ from app.models.operacion import BloqueoInterrupcion, EtapaProyecto, HitoEntrega
 from app.models.organizacion import Area, Empresa, Usuario
 from app.models.proyecto import Proyecto
 from app.models.recurrente import TareaRecurrente
-from app.models.tablas_uniones import AsignacionRecurso
 from app.schemas.tarea import (
     BloqueoActivo, LineaBaseIn, PeriodoBloqueo, ReprogramacionRead, TareaCreate, TareaRead, TareaRelacionada, TareaUpdate,
     _fechas_coherentes,
@@ -160,27 +159,12 @@ async def _validar_etapa(db: AsyncSession, proyecto: Proyecto, id_etapa: int | N
 
 
 async def _validar_persona(db: AsyncSession, proyecto: Proyecto, id_usuario: int) -> None:
-    """La persona debe estar activa y tener una asignación en el proyecto (ser líder no basta). En un conjunto,
-    en alguno de sus subproyectos, o ser el líder del conjunto o de un subproyecto."""
+    """Cualquier persona activa del sistema puede ser responsable: no hace falta asignarla antes al proyecto."""
     usuario = await db.get(Usuario, id_usuario)
     if usuario is None:
         raise NotFoundError(f"Usuario con id {id_usuario} no existe")
     if not usuario.activo:
         raise BusinessRuleError(f"'{usuario.nombre}' está inactivo")
-    if proyecto.es_conjunto:
-        familia = await conjunto_service.ids_familia(db, proyecto)
-        asignado = await db.scalar(select(
-            exists().where(AsignacionRecurso.id_proyecto.in_(familia), AsignacionRecurso.id_usuario == id_usuario)
-            | exists().where(Proyecto.id_proyecto.in_(familia), Proyecto.lider_id == id_usuario)
-        ))
-        if not asignado:
-            raise BusinessRuleError(f"'{usuario.nombre}' no participa en el proyecto: asígnalo primero en alguno de sus subproyectos")
-        return
-    asignado = await db.scalar(
-        select(exists().where(AsignacionRecurso.id_proyecto == proyecto.id_proyecto, AsignacionRecurso.id_usuario == id_usuario))
-    )
-    if not asignado:
-        raise BusinessRuleError(f"'{usuario.nombre}' no forma parte del proyecto: asígnalo primero en Asignaciones")
 
 
 async def _validar_proveedor(db: AsyncSession, proyecto: Proyecto, id_proveedor: int | None) -> None:

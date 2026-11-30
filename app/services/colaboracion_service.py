@@ -26,17 +26,19 @@ from app.schemas.colaboracion import (
 
 
 async def involucrados(db: AsyncSession, id_proyecto: int) -> list[Involucrado]:
-    """Líder y asignados del proyecto. En un conjunto o un subproyecto, los de todo el conjunto: sus tareas
-    se encadenan entre departamentos."""
+    """Líderes, asignados y responsables de tareas del proyecto. En un conjunto o un subproyecto, los de todo el
+    conjunto: sus tareas se encadenan entre departamentos."""
     proyecto = await db.get(Proyecto, id_proyecto)
     if proyecto is None:
         raise NotFoundError(f"Proyecto con id {id_proyecto} no existe")
     familia = await conjunto_service.ids_familia(db, proyecto)
     asignados = select(AsignacionRecurso.id_usuario).where(AsignacionRecurso.id_proyecto.in_(familia))
     lideres = select(Proyecto.lider_id).where(Proyecto.id_proyecto.in_(familia))
+    responsables = select(Tarea.id_usuario).where(Tarea.id_proyecto.in_(familia))
     personas = await db.scalars(
         select(Usuario)
-        .where(Usuario.activo.is_(True), Usuario.id_usuario.in_(lideres) | Usuario.id_usuario.in_(asignados))
+        .where(Usuario.activo.is_(True),
+               Usuario.id_usuario.in_(lideres) | Usuario.id_usuario.in_(asignados) | Usuario.id_usuario.in_(responsables))
         .order_by(Usuario.nombre)
     )
     return [Involucrado(id_usuario=u.id_usuario, nombre=u.nombre, es_lider=u.id_usuario == proyecto.lider_id) for u in personas]
