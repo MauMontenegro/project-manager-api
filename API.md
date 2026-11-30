@@ -93,7 +93,7 @@ Aplica a `GET /proyectos` (portafolio), `/proyectos/{id}` y sus etapas, asignaci
 | Rol | Puede |
 | :--- | :--- |
 | `Administrador` | Todo: cualquier departamento, otorgar cualquier rol, configuración, catálogos, eliminar proyectos y empresas, ver costos y bitácora global. |
-| `Gerente` | Gestionar personas y ausencias de **su** departamento (y darles rol `Usuario` o `Líder`), sus proyectos, etapas y etiquetas; evaluar y aprobar solicitudes de cualquier departamento (crea proyectos y conjuntos); catálogos, costos y bitácora global. |
+| `Gerente` | Gestionar personas y ausencias de **su** departamento (y darles rol `Usuario` o `Líder`), sus proyectos, etapas y etiquetas; evaluar y aprobar solicitudes de cualquier departamento (nombra al encargado) y armar sus proyectos y conjuntos; catálogos, costos y bitácora global. |
 | `Líder` | Gestionar los proyectos que lidera (editar, ciclo, tareas, asignaciones). No aprueba solicitudes ni gestiona personas o configuración. No ve `costo_hora`. |
 | `Usuario` | Consultar; trabajar **sus** tareas (moverlas, horas reales, comentarios), sus tareas recurrentes y ausencias; gestionar proyectos solo si lidera alguno. No ve `costo_hora` (viene `null`). |
 
@@ -166,7 +166,7 @@ Orden de creación obligatorio (por FKs): **Empresa → Área → Usuario → Pr
 
    Etapa y estatus **no** se editan con `PATCH /proyectos/{id}`; solo con `PATCH /proyectos/{id}/estado` (o solos, por las tareas).
 2. **Líder activo.** `lider_id` debe ser un usuario existente y `activo = true`.
-3. **Solicitud obligatoria y única.** Todo proyecto nace de aprobar una solicitud, que solo puede originar uno; al crearlo, la solicitud pasa a `En Ejecución`.
+3. **Solicitud obligatoria y única.** Todo proyecto nace de una solicitud aprobada (`Aprobada`, «Por armar»), que solo puede originar uno; su líder es el encargado de la solicitud y al crearlo pasa a `En Ejecución`.
 4. **Empresas impactadas.** Una empresa puede impactarse en varias de sus áreas (una entrada por área, cada una con su nivel y notas); no se puede repetir la misma empresa + área en un proyecto. Empresas y áreas deben existir y cada área pertenecer a su empresa.
 5. **Etapas.** Son siempre las cinco macro-etapas (orden 1–5); no se crean ni se borran. Solo se planifican horas y fechas.
 6. **Asignaciones.** Son por proyecto completo: el usuario debe estar activo, el proyecto no puede estar `Completado` ni `Cancelado`, y un usuario no puede asignarse dos veces al mismo proyecto.
@@ -330,7 +330,7 @@ Modelo: planificable = capacidad × `porcentaje_proyectos`; disponibles de la se
 ```
 
 #### `POST /proyectos` → `201` (devuelve `ProyectoDetalle`)
-Aprueba una solicitud: `id_solicitud` es **obligatorio** (`422` sin ella o si está `Rechazado`; `409` si ya originó un proyecto). Permiso: cualquier `Gerente` o el `Administrador` (`403`), también en otro departamento. No hay creación directa.
+Arma el proyecto de una solicitud aprobada: `id_solicitud` es **obligatorio** (`422` sin ella o si no está `Aprobada`; `409` si ya originó un proyecto). `lider_id` debe ser el `id_encargado` de la solicitud (`422`). Permiso: su encargado (aunque sea `Usuario`) o cualquier `Gerente`, `Director` o `Administrador` (`403`). No hay creación directa.
 
 | Campo | Tipo | Obligatorio | Notas |
 | :--- | :--- | :---: | :--- |
@@ -362,7 +362,7 @@ Respuesta `{ items: ProyectoRead[], total, limit, offset }`, ordenado del más r
 Campos editables: `nombre_proyecto`, `problema_oportunidad`, `objetivo`, `alcance`, `fuera_de_alcance`, `fecha_tentativa`, `fecha_comprometida`, `horas_presupuestadas`, `lider_id`, `empresas_impactadas`, `etiquetas` (reemplaza la lista) y `departamento` (solo proyectos normales: lo mueve de espacio conservando sus etapas y quitando las etiquetas del anterior). En un conjunto no se editan fechas ni presupuesto (`422`). `horas_presupuestadas` con valor lo fija a mano; `null` vuelve al cálculo automático, que se rehace al cambiar las fechas. Al cambiar fechas o presupuesto, las tareas existentes deben seguir cabiendo (`422` si no). Las fechas sí aceptan `null` para borrarlas; el resto no. `empresas_impactadas`, si se envía, **reemplaza la lista completa** con las mismas reglas que al crear (área obligatoria y de esa empresa, sin repetidas); `[]` las quita todas. Devuelve `ProyectoDetalle`.
 
 #### `DELETE /proyectos/{id_proyecto}` → `204`
-Borrado **definitivo** del proyecto con sus etapas, asignaciones, bloqueos, hitos, retrabajos, avances, compromisos, empresas impactadas y dependencias. Si venía de una solicitud de demanda en `En Ejecución`, esta vuelve a `Planeado`. Queda registrado en la bitácora. Permiso: solo Administrador (`403`). `404` si no existe. Para detener un proyecto conservando su historial, usar el estatus `Cancelado`. Un conjunto se elimina con sus subproyectos.
+Borrado **definitivo** del proyecto con sus etapas, asignaciones, bloqueos, hitos, retrabajos, avances, compromisos, empresas impactadas y dependencias. Si venía de una solicitud de demanda en `En Ejecución`, esta vuelve a `Aprobada` (por armar, con su encargado). Queda registrado en la bitácora. Permiso: solo Administrador (`403`). `404` si no existe. Para detener un proyecto conservando su historial, usar el estatus `Cancelado`. Un conjunto se elimina con sus subproyectos.
 
 #### `POST /proyectos/{id}/subproyectos` → `201` · `DELETE /proyectos/{id}/subproyectos/{id_subproyecto}` → `200`
 Suma (`{ departamento, lider_id }`) o quita un departamento de un conjunto; ambos devuelven el conjunto. Sumar: líder del conjunto, Administrador o el Gerente del departamento que se suma (`409` si ya participa). Quitar: líder del conjunto o Administrador, solo si el subproyecto no tiene tareas y queda al menos uno.
@@ -568,7 +568,7 @@ Cada alta, edición, movimiento y baja de una tarea queda en la bitácora (`enti
 **Notificaciones** (cada mención es una):
 - `GET /notificaciones?solo_no_leidas=&limit=` → `{ no_leidas, items: [{ id_mencion, leida, fecha, autor_nombre, texto, id_tarea, titulo_tarea, id_proyecto, nombre_proyecto }] }` de quien consulta (vacío si la sesión no está ligada a una persona).
 - `POST /notificaciones/{id_mencion}/leer` y `POST /notificaciones/solicitudes/{id_aviso}/leer` → `204` (solo las propias; `404` si no). `POST /notificaciones/leer-todas` → `204` (menciones y avisos).
-- Al registrar una solicitud, cada `Gerente` y `Administrador` activo (también si la registró) recibe un aviso. Si es un aviso, viene `id_aviso`, `id_solicitud` y `texto` con su título (sin datos de tarea). Se marcan leídos para todos al aprobarla o rechazarla.
+- Al registrar una solicitud, cada `Gerente` y `Administrador` activo (también si la registró) recibe un aviso. Si es un aviso, viene `id_aviso`, `id_solicitud` y `texto` con su título (sin datos de tarea). Se marcan leídos para todos al aprobarla o rechazarla. Al aprobarla, el encargado recibe uno `tipo_aviso: "Asignada"`, que queda leído al armarse el proyecto, al rechazarse o si cambia de encargado.
 
 ---
 
@@ -596,7 +596,7 @@ Cuerpo: `ConfiguracionLaboral` completo (horas entre 0 y 24; `dias_inactivos` cu
 
 **Crear y planificar un proyecto:**
 1. `GET /usuarios?activo=true` (cualquier persona activa puede liderar) y `GET /empresas` para poblar los selectores.
-2. `POST /demanda` y, al aprobarla, `POST /proyectos` con `id_solicitud` y empresas impactadas.
+2. `POST /demanda`, `POST /demanda/{id}/aprobar` con `id_encargado` y, para armarlo, `POST /proyectos` con `id_solicitud`, el encargado como `lider_id` y empresas impactadas.
 3. `PATCH /proyectos/{id}/etapas/{id_etapa}` para planificar horas y fechas de cada etapa.
 4. `POST /proyectos/{id}/asignaciones` por cada recurso.
 5. `POST /proyectos/{id}/tareas` por cada tarea de cada etapa.
@@ -805,7 +805,8 @@ Todo se calcula al momento salvo los registros capturados. Montos solo para Gere
 | `GET` / `POST /proyectos/{id}/beneficios`, `DELETE …/{id_beneficio}` | Beneficio realizado por mes contra el estimado (`cumplimiento`). |
 | `GET /proyectos/{id}/cierre`, `POST …/cierre/aceptacion` | Lista de cierre calculada; la aceptación exige todos los puntos y la registra el Product Owner (o quien gestiona si es externo). |
 | `GET` / `POST /proyectos/{id}/lecciones`, `DELETE …/{id_leccion}` | `{ tipo: Acierto|Mejora, categoria, descripcion, recomendacion? }`. |
-| `GET` / `POST /demanda`, `PATCH` / `DELETE /demanda/{id}` | Solicitudes con `puntaje` (35 % valor, 25 % urgencia, 20 % riesgo de no hacer, 20 % alineación). Cualquier persona registra; Gerente y Administrador ven todas, priorizan y reciben un aviso; un proyecto creado con `id_solicitud` la pasa a `En Ejecución`. `Rechazado` exige motivo en `notas_analisis` (`422`). |
+| `GET` / `POST /demanda`, `PATCH` / `DELETE /demanda/{id}` | Solicitudes con `puntaje` (35 % valor, 25 % urgencia, 20 % riesgo de no hacer, 20 % alineación). Cualquier persona registra; Gerente y Administrador ven todas, priorizan y reciben un aviso; un proyecto creado con `id_solicitud` la pasa a `En Ejecución`. `Rechazado` exige motivo en `notas_analisis` (`422`). `SolicitudRead` trae `id_encargado`; el encargado también la ve. |
+| `POST /demanda/{id}/aprobar` | `{ id_encargado }` (persona activa, no un `Activo`). Gerente, Director o Administrador. Desde `Solicitado`/`En Análisis` (con departamentos) pasa a `Aprobada` **sin crear el proyecto**: avisa al solicitante (`Aprobada`) y al encargado (`Asignada`). Ya `Aprobada`, cambia al encargado. `422` en otro estado. |
 | `GET /portafolio/capacidad?meses=6` | Por departamento y mes: capacidad planificable, horas comprometidas en tareas abiertas y demanda en cartera. Gerente y Administrador. |
 
 
