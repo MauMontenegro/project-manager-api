@@ -32,12 +32,8 @@ charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via uvicorn
-contourpy==1.4.0
-    # via matplotlib
 cryptography==51.0.1
     # via google-auth
-cycler==0.12.1
-    # via matplotlib
 distro==1.9.0
     # via google-genai
 dnspython==2.9.2
@@ -46,8 +42,6 @@ email-validator==2.4.0
     # via pydantic
 fastapi==0.165.2
     # via -r requirements.in
-fonttools==4.69.1
-    # via matplotlib
 google-api-core==2.46.0
     # via
     #   google-cloud-core
@@ -106,28 +100,16 @@ idna==3.21
     #   email-validator
     #   httpx
     #   requests
-kiwisolver==1.5.1
-    # via matplotlib
 mako==1.4.3
     # via alembic
 markupsafe==3.0.4
     # via mako
-matplotlib==3.9.2
-    # via -r requirements.in
-numpy==2.5.5
-    # via
-    #   contourpy
-    #   matplotlib
 opentelemetry-api==1.46.1
     # via
     #   fastapi
     #   google-api-core
-packaging==26.4
-    # via matplotlib
 pillow==13.0.0
-    # via
-    #   matplotlib
-    #   reportlab
+    # via reportlab
 proto-plus==1.29.0
     # via
     #   google-api-core
@@ -157,10 +139,6 @@ pydantic-settings==2.7.0
     # via -r requirements.in
 pyjwt==2.15.1
     # via -r requirements.in
-pyparsing==3.3.3
-    # via matplotlib
-python-dateutil==4.0.0
-    # via matplotlib
 python-dotenv==1.2.4
     # via
     #   pydantic-settings
@@ -201,9 +179,7 @@ typing-extensions==4.16.0
 typing-inspection==0.4.5
     # via fastapi
 tzdata==2026.6
-    # via
-    #   -r requirements.in
-    #   python-dateutil
+    # via -r requirements.in
 urllib3==2.8.0
     # via requests
 uvicorn==0.34.0
