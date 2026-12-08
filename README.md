@@ -23,6 +23,8 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
+Las dependencias directas van en `requirements.in`; `requirements.txt` se genera con `pip-compile` y fija también las indirectas (el comando está al inicio de `requirements.in`). No edites `requirements.txt` a mano.
+
 ## Endpoints (`/api/v1`)
 
 | Recurso | Rutas |
