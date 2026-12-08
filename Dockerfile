@@ -1,4 +1,5 @@
-FROM python:3.12-slim
+# Alpine: sin las herramientas de Debian (util-linux, perl, systemd…) que acumulaban vulnerabilidades sin corrección.
+FROM python:3.12-alpine
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -6,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /code
 
 # Parches de seguridad del sistema publicados después de la imagen base (openssl, zlib…).
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+RUN apk upgrade --no-cache
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -17,7 +18,7 @@ COPY app ./app
 COPY docker-entrypoint.sh .
 RUN chmod +x docker-entrypoint.sh
 
-RUN useradd --create-home appuser
+RUN adduser -D appuser
 USER appuser
 
 # El entrypoint aplica las migraciones pendientes al arrancar (MIGRAR_AL_ARRANCAR=false lo desactiva).
