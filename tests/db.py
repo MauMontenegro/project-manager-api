@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.core.security import Actor
 from app.models.demanda import SolicitudDemanda
 from app.models.enums import Departamento, RolSistema, TipoRecurso
-from app.models.organizacion import Area, Usuario
+from app.models.organizacion import Area, Empresa, Usuario
 
 URL = os.environ.get("TEST_DATABASE_URL", "postgresql+asyncpg://petroil:petroil@localhost:5435/petroil")
 _folio = count(1)
@@ -64,10 +64,22 @@ async def nuevo_usuario(
     return u
 
 
+async def nueva_area(db: AsyncSession) -> Area:
+    """Para una base sin catálogos (la del CI): empresa y área propias de la prueba."""
+    n = next(_folio)
+    empresa = Empresa(nombre_empresa=f"Empresa de prueba {n}-{os.getpid()}", division="Pruebas", grupo="Pruebas")
+    db.add(empresa)
+    await db.flush()
+    area = Area(id_empresa=empresa.id_empresa, nombre_area=f"Área de prueba {n}", codigo_area=f"PRUEBA-{n}-{os.getpid()}")
+    db.add(area)
+    await db.flush()
+    return area
+
+
 async def nueva_solicitud(
     db: AsyncSession, solicitante: Usuario, estado: str = "En Análisis", departamentos: list[str] | None = None,
 ) -> SolicitudDemanda:
-    area = await db.scalar(select(Area).limit(1))
+    area = await db.scalar(select(Area).limit(1)) or await nueva_area(db)
     s = SolicitudDemanda(
         id_usuario_solicitante=solicitante.id_usuario, id_empresa=area.id_empresa, id_area=area.id_area,
         titulo="Portal de prueba", descripcion_necesidad="Necesidad de prueba", estado_demanda=estado,
